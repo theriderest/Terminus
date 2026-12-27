@@ -1,4 +1,4 @@
-name: Find iPhone17,3 24A446 RemoteCall Offsets
+name: Extract iPhone17,3 24A446 Offsets
 
 on:
   workflow_dispatch:
@@ -6,36 +6,32 @@ on:
 jobs:
   extract:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Install ipsw tool
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Install blacktop/ipsw
         run: |
-          gh release download --repo blacktop/ipsw --pattern "ipsw_*_linux_x86_64.tar.gz" --clobber
-          TARBALL=$(ls ipsw_*_linux_x86_64.tar.gz | grep -v extras | head -n 1)
-          tar -xzf "$TARBALL" ipsw
+          DOWNLOAD_URL=$(curl -s https://github.com \
+
+            | jq -r '.assets[] | select(.name | test("linux_x86_64\\.tar\\.gz$")) | .browser_download_url')
+          curl -sL "$DOWNLOAD_URL" | tar -xz
           sudo mv ipsw /usr/local/bin/
-          ipsw version
 
-      - name: Extract kernelcache via ipsw.me API
+      - name: Extract iPhone17,3 24A446 kernelcache
         run: |
-          URL=$(curl -sL "https://ipsw.me" | jq -r '.url')
-          echo "Using IPSW URL: $URL"
-          ipsw extract --kernel --remote "$URL"
-          KC=$(find . -name "kernelcache*" | head -n 1)
+          IPSW_URL=$(curl -s "https://ipsw.me" \
+
+            | jq -r '.firmwares[] | select(.buildid=="24A446") | .url')
+          echo "IPSW URL: $IPSW_URL"
+          ipsw extract --kernel --remote "$IPSW_URL"
+          ls -lh
+
+      - name: Disassemble RemoteCall target functions
+        run: |
+          KC=$(find . -name "kernelcache.release.*" | head -n 1)
           echo "Kernelcache: $KC"
-          ipsw kernel symbolicate "$KC" || true
-
-      - name: Disassemble RemoteCall sites
-        run: |
-          KC=$(find . -name "kernelcache*" | head -n 1)
-          echo "=== proc_iterate (allproc) ==="
-          ipsw kernel dec "$KC" --symbol _proc_iterate --count 50 || true
-          echo "=== proc_find (pid_hash_descriptor) ==="
-          ipsw kernel dec "$KC" --symbol _proc_find --count 50 || true
-          echo "=== convert_port_to_task (platform_task_policy) ==="
-          ipsw kernel dec "$KC" --symbol _convert_port_to_task --count 40 || true
-          echo "=== shared_region_update_task ==="
-          ipsw kernel dec "$KC" --symbol _shared_region_update_task --count 40 || true
-          echo "=== get_thread_ro ==="
-          ipsw kernel dec "$KC" --symbol _get_thread_ro --count 25 || true
+          ipsw kernel dec "$KC" -o "$KC.dec" || true
+          TARGET_KC=$(ls "$KC.dec" "$KC" 2>/dev/null | head -n 1)
+          for sym in _proc_iterate _proc_find _convert_port_to_task _shared_region_update_task; do
+            echo "================ $sym ================"
+            ipsw kernel disass "$TARGET_KC" --symbol "$sym" --count 50 2>/dev/null || true
+          done
