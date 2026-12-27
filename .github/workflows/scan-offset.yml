@@ -6,7 +6,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -21,31 +21,32 @@ jobs:
       - name: Download & decompress iPhone17,3 24A446 kernelcache
         run: |
           set -e
-          # Example IPSW URL for iPhone 16 (iPhone17,3) 27.0.1 24A446.
-          # Replace with the exact URL if needed (use ipsw.me to confirm).
           IPSW_URL="https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw"
-          
-          curl -L -o /tmp/ipsw.zip "$IPSW_URL"
+
+          curl -L --retry 3 -o /tmp/ipsw.zip "$IPSW_URL"
           unzip -j /tmp/ipsw.zip "kernelcache.release.iphone17" -d /tmp/
-          
+
           python3 - << 'EOF'
-          import ctypes, struct
+          import ctypes
           data = open("/tmp/kernelcache.release.iphone17", "rb").read()
           idx = data.find(b"bvx2")
           assert idx != -1, "bvx2 magic not found"
           comp = data[idx:]
           print(f"Stripped header ({idx} bytes), compressed: {len(comp)}")
-          
+
           lib = ctypes.CDLL("liblzfse.so")
-          lib.lzfse_decode_buffer.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
+          lib.lzfse_decode_buffer.argtypes = [
+              ctypes.c_char_p, ctypes.c_size_t,
+              ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p
+          ]
           lib.lzfse_decode_buffer.restype = ctypes.c_size_t
-          
+
           out_cap = 160 * 1024 * 1024
           out_buf = ctypes.create_string_buffer(out_cap)
-          dec_size = lib.lzfse_decode_buffer(out_buf, out_cap, comp, len(comp), None)
-          assert dec_size > 0, "LZFSE decompression failed"
-          open("/tmp/kernel.macho", "wb").write(out_buf.raw[:dec_size])
-          print(f"Decompressed kernel.macho: {dec_size} bytes")
+          dec = lib.lzfse_decode_buffer(out_buf, out_cap, comp, len(comp), None)
+          assert dec > 0, "LZFSE decompression failed"
+          open("/tmp/kernel.macho", "wb").write(out_buf.raw[:dec])
+          print(f"Decompressed kernel.macho: {dec} bytes")
           EOF
 
       - name: Scan for RemoteCall globals (capstone)
@@ -82,13 +83,13 @@ jobs:
               md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
               md.skipdata = True
 
+              blob = mm[fileoff:fileoff+filesize]
               hits = []
               prev_adrp = None
-              blob = mm[fileoff:fileoff+filesize]  # on Ubuntu we can just read it all at once
               for addr, size, mnem, op in md.disasm_lite(blob, vmaddr):
                   if mnem == "adrp":
                       try:
-                          imm = int(op.split("#")[1].split(",")[0], 0) << 12
+                          imm = int(op.split("#")[1].split(",")[0], 0)
                           prev_adrp = (addr, imm)
                       except Exception:
                           prev_adrp = None
