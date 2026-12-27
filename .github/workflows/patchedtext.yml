@@ -10,28 +10,32 @@ jobs:
     steps:
       - name: Install blacktop/ipsw
         run: |
-          DOWNLOAD_URL=$(curl -s https://github.com \
-
-            | jq -r '.assets[] | select(.name | test("linux_x86_64\\.tar\\.gz$")) | .browser_download_url')
-          curl -sL "$DOWNLOAD_URL" | tar -xz
+          set -euo pipefail
+          GH_API="https://github.com"
+          DOWNLOAD_URL=$(curl -fsSL "$GH_API" | jq -r '.assets[] | select(.name | test("linux_x86_64\\.tar\\.gz$")) | .browser_download_url')
+          echo "Downloading: $DOWNLOAD_URL"
+          curl -fsSL "$DOWNLOAD_URL" | tar -xz
           sudo mv ipsw /usr/local/bin/
+          ipsw --version
 
       - name: Extract iPhone17,3 24A446 kernelcache
         run: |
-          IPSW_URL=$(curl -s "https://ipsw.me" \
-
-            | jq -r '.firmwares[] | select(.buildid=="24A446") | .url')
+          set -euo pipefail
+          IPSW_API="https://ipsw.me"
+          IPSW_URL=$(curl -fsSL "$IPSW_API" | jq -r '.firmwares[] | select(.buildid=="24A446") | .url')
           echo "IPSW URL: $IPSW_URL"
           ipsw extract --kernel --remote "$IPSW_URL"
-          ls -lh
+          ls -lhR
 
-      - name: Disassemble RemoteCall target functions
+      - name: Clone reference repo and inspect kernelcache
         run: |
-          KC=$(find . -name "kernelcache.release.*" | head -n 1)
-          echo "Kernelcache: $KC"
+          REPO_URL="https://github.com"
+          git clone --depth 1 "$REPO_URL" ref-repo
+          cat ref-repo/docs/OFFSETS.md
+          echo "=== PATCH PREVIEW ==="
+          cat ref-repo/patches/Demo-iphone18,4.patch
+          KC=$(find . -maxdepth 3 -name "kernelcache.release.*" | head -n 1)
+          echo "=== KERNELCACHE INFO: $KC ==="
           ipsw kernel dec "$KC" -o "$KC.dec" || true
           TARGET_KC=$(ls "$KC.dec" "$KC" 2>/dev/null | head -n 1)
-          for sym in _proc_iterate _proc_find _convert_port_to_task _shared_region_update_task; do
-            echo "================ $sym ================"
-            ipsw kernel disass "$TARGET_KC" --symbol "$sym" --count 50 2>/dev/null || true
-          done
+          ipsw kernel info "$TARGET_KC" || true
