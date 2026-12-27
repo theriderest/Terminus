@@ -1,9 +1,9 @@
 name: Build Terminus Demo IPA (iPhone 16)
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
 
 jobs:
   build:
@@ -11,15 +11,13 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: Select newest Xcode
         run: |
           NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
-          echo "Selecting: $NEWEST"
           sudo xcode-select -s "$NEWEST"
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
@@ -30,59 +28,59 @@ jobs:
           git clone --depth 1 https://github.com/xybp888/iOS-SDKs /tmp/ios-sdks
           SDK=$(find /tmp/ios-sdks -maxdepth 3 -type d -name "iPhoneOS27.0.sdk" | head -n 1)
           if [ -z "$SDK" ]; then
-            echo "iPhoneOS27.0.sdk not found; listing:"
             find /tmp/ios-sdks -maxdepth 3 -type d | head -50
             exit 1
           fi
-          echo "SDK=$SDK"
           echo "sdk_path=$SDK" >> "$GITHUB_OUTPUT"
 
       - name: Build Demo (arm64e) against iOS 27 SDK
+        id: build
         working-directory: demo
         run: |
           set -euo pipefail
           PROJ=$(ls -d *.xcodeproj | head -n 1)
           SDK="${{ steps.sdk.outputs.sdk_path }}"
           xcodebuild \
-            -project "$PROJ" \
-            -scheme Demo \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath ../build \
-            ARCHS=arm64e \
-            ONLY_ACTIVE_ARCH=NO \
-            SDKROOT="$SDK" \
-            IPHONEOS_DEPLOYMENT_TARGET=27.0 \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
+            -project "$PROJ" -scheme Demo -configuration Release \
+            -sdk iphoneos -derivedDataPath ../build \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            SDKROOT="$SDK" IPHONEOS_DEPLOYMENT_TARGET=27.0 \
+            CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             PROVISIONING_PROFILE_SPECIFIER="" \
             build 2>&1 | tee ../build.log
+          APP_PATH=$(find ../build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
+          if [ -z "$APP_PATH" ] || [ ! -f "$APP_PATH/Demo" ]; then
+            echo "BUILD FAILED: no valid Demo.app produced"
+            tail -80 ../build.log
+            exit 1
+          fi
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_OUTPUT"
+          echo "Built: $APP_PATH"
 
-      - name: Package IPA (with HWX carriers)
+      - name: Package IPA
+        if: success()
         run: |
           set -e
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then echo "No Demo.app"; exit 1; fi
+          APP_PATH="${{ steps.build.outputs.APP_PATH }}"
+          [ -d "$APP_PATH" ] || { echo "no app"; exit 1; }
           find . -name "*.hwx" -exec cp -f {} "$APP_PATH/" \;
-          ls -la "$APP_PATH"
           rm -rf Payload Terminus-Demo-iPhone16-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -r Terminus-Demo-iPhone16-unsigned.ipa Payload
-          ls -lh Terminus-Demo-iPhone16-unsigned.ipa
+          (cd Payload && zip -r ../Terminus-Demo-iPhone16-unsigned.ipa .)
+          echo "=== zip listing ==="
+          unzip -l Terminus-Demo-iPhone16-unsigned.ipa | head -30
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: Terminus-Demo-iPhone16-ipa
           path: Terminus-Demo-iPhone16-unsigned.ipa
           if-no-files-found: error
 
-      - name: Upload build log (on failure)
+      - uses: actions/upload-artifact@v4
         if: failure()
-        uses: actions/upload-artifact@v4
         with:
           name: build-log
           path: build.log
