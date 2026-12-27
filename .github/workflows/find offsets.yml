@@ -13,7 +13,7 @@ jobs:
         run: |
           curl -sL https://github.com | tar -xz
           sudo mv ipsw /usr/local/bin/
-          KC_FILE=$(find . -maxdepth 3 -name "kernelcache.release*" | head -n 1)
+          KC_FILE=$(find . -maxdepth 3 -name "kernelcache.release.iphone17" | head -n 1)
           echo "Found kernelcache: $KC_FILE"
           ipsw kernel dec "$KC_FILE" -o kernel.decompressed
           ipsw kernel version kernel.decompressed
