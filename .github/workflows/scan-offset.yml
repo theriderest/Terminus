@@ -23,7 +23,7 @@ jobs:
           set -e
           # Example IPSW URL for iPhone 16 (iPhone17,3) 27.0.1 24A446.
           # Replace with the exact URL if needed (use ipsw.me to confirm).
-          IPSW_URL="https://updates.cdn-apple.com/2026FallFCS/8cd333d4-1025-4e89-99a2-1373d2b5bfcb/iPhone17,3_27.0.1_24A446_Restore.ipsw"
+          IPSW_URL="https://ipsw.me/install/iPhone17,3/24A446/"
           
           curl -L -o /tmp/ipsw.zip "$IPSW_URL"
           unzip -j /tmp/ipsw.zip "kernelcache.release.iphone17" -d /tmp/
