@@ -1,77 +1,72 @@
-name: Build Terminus iOS 27 Runtime IPA
-
-concurrency:
-  group: terminus-ios27-ipa
-  cancel-in-progress: true
+name: Build Terminus Demo IPA (iPhone 16)
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, support/iphone16-ios27.0.1]
-
-permissions:
-  contents: write
+    branches: [ main, master ]
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Select Xcode 26.4
-        uses: maxim-lobanov/setup-xcode@v1
+      - uses: actions/checkout@v4
         with:
-          xcode-version: '26.4'
+          submodules: recursive
 
-      - name: Verify iOS 27 toolchain
+      - name: Select newest Xcode
         run: |
-          set -euo pipefail
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          sudo xcode-select -s "$NEWEST"
           xcodebuild -version
-          test -d "$(xcrun --sdk iphoneos --show-sdk-path)"
-          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26\.'
+          xcodebuild -showsdks | grep -i iphoneos || true
 
-      - name: Build IPA for iOS 27 runtime
+      - name: Fetch iPhoneOS 27.0 SDK
+        id: sdk
+        run: |
+          git clone --depth 1 https://github.com/xybp888/iOS-SDKs /tmp/ios-sdks
+          SDK=$(find /tmp/ios-sdks -maxdepth 3 -type d -name "iPhoneOS27.0.sdk" | head -n 1)
+          if [ -z "$SDK" ]; then
+            find /tmp/ios-sdks -maxdepth 3 -type d | head -50
+            exit 1
+          fi
+          echo "sdk_path=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Build Demo (arm64e) against iOS 27 SDK
+        working-directory: demo
         run: |
           set -euo pipefail
-          xcodebuild archive             -project Terminus.xcodeproj             -scheme Terminus             -configuration Release             -sdk iphoneos             -destination 'generic/platform=iOS'             -archivePath "$RUNNER_TEMP/Terminus.xcarchive"             IPHONEOS_DEPLOYMENT_TARGET=26.0             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             ARCHS=arm64e             ONLY_ACTIVE_ARCH=NO
+          PROJ=$(ls -d *.xcodeproj | head -n 1)
+          SDK="${{ steps.sdk.outputs.sdk_path }}"
+          xcodebuild \
+            -project "$PROJ" -scheme Demo -configuration Release \
+            -sdk iphoneos -derivedDataPath ../build \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            SDKROOT="$SDK" IPHONEOS_DEPLOYMENT_TARGET=27.0 \
+            CODE_SIGN_IDENTITY="" CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build 2>&1 | tee ../build.log
 
       - name: Package IPA
         run: |
-          set -euo pipefail
-          rm -rf "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/Terminus-iOS27-runtime-unsigned.ipa"
-          mkdir -p "$RUNNER_TEMP/Payload"
-          cp -R "$RUNNER_TEMP/Terminus.xcarchive/Products/Applications/Terminus.app" "$RUNNER_TEMP/Payload/"
-          cd "$RUNNER_TEMP"
-          /usr/bin/zip -qry Terminus-iOS27-runtime-unsigned.ipa Payload
+          set -e
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
+          [ -z "$APP_PATH" ] && exit 1
+          find . -name "*.hwx" -exec cp -f {} "$APP_PATH/" \;
+          rm -rf Payload Terminus-Demo-iPhone16-unsigned.ipa
+          mkdir -p Payload && cp -R "$APP_PATH" Payload/
+          zip -r Terminus-Demo-iPhone16-unsigned.ipa Payload
+          ls -lh Terminus-Demo-iPhone16-unsigned.ipa
 
-      - name: Upload IPA
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-Demo-iPhone16-ipa
+          path: Terminus-Demo-iPhone16-unsigned.ipa
+          if-no-files-found: error
+
+      - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Terminus-iOS27-runtime-unsigned-ipa
-          path: ${{ runner.temp }}/Terminus-iOS27-runtime-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Publish iPhone 16 release
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ios27.0.1-iphone16
-          name: Terminus iOS 27.0.1 — iPhone 16
-          target_commitish: ${{ github.sha }}
-          body: |
-            Runtime-validated Terminus build for iPhone 16 (iPhone17,3) on iOS 27.0.1 (24A446).
-
-            Device validation:
-            - hwx_subtype=9
-            - KRW PROOF PASS
-            - KRW_API PROBE PASS
-            - Kernel I/O conformance passed
-
-            IPA is unsigned for SideStore installation.
-          files: ${{ runner.temp }}/Terminus-iOS27-runtime-unsigned.ipa
-          fail_on_unmatched_files: true
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: build-log
+          path: build.log
