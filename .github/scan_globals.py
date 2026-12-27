@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-import sys, struct
+import struct
 from capstone import *
-from capstone.arm64 import *
 
 def parse_macho_segments(data):
     magic = struct.unpack_from("<I", data, 0)[0]
@@ -18,60 +17,41 @@ def parse_macho_segments(data):
         off += cmdsize
     return segs
 
-def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "/storage/emulated/0/Download/kernel.macho"
-    data = open(path, "rb").read()
-    segs = parse_macho_segments(data)
-    print("Segments:")
-    for s in segs:
-        print(f"  {s[0]:20s} vm=0x{s[1]:x} size=0x{s[2]:x} off=0x{s[3]:x}")
+data = open("/storage/emulated/0/Download/kernel.macho", "rb").read()
+segs = parse_macho_segments(data)
+text = [s for s in segs if s[0] == "__TEXT_EXEC"][0]
+_, vmaddr, vmsize, fileoff, filesize = text
+code = data[fileoff:fileoff+filesize]
 
-    # Find __TEXT_EXEC
-    text = [s for s in segs if s[0] == "__TEXT_EXEC"][0]
-    _, vmaddr, vmsize, fileoff, filesize = text
-    code = data[fileoff:fileoff+filesize]
-    print(f"\nScanning __TEXT_EXEC: fileoff=0x{fileoff:x} vm=0x{vmaddr:x} size=0x{filesize:x}")
+md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+md.skipdata = True
 
-    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-    md.detail = True
-    md.skipdata = True
+DATA_START, DATA_END = 0xfffffff00b6b0000, 0xfffffff00b9a0000
+hits = []
+prev_adrp = None
 
-    # Collect ADRP+LDR global loads whose target lands in __DATA (0xfffffff00b6b0000+)
-    DATA_START = 0xfffffff00b6b0000
-    DATA_END   = 0xfffffff00b9a0000
-
-    hits = []
-    prev_adrp = None
-    prev_insn = None
-    for insn in md.disasm(code, vmaddr):
-        if insn.mnemonic == "adrp":
-            # ARM64 adrp: operand 1 is immediate page
-            try:
-                imm = insn.operands[1].imm
-                prev_adrp = (insn.reg_name(insn.operands[0].reg), imm)
-            except Exception:
-                prev_adrp = None
-        elif insn.mnemonic == "ldr" and prev_adrp is not None:
-            try:
-                # LDR [Xn, #imm]
-                if len(insn.operands) >= 2 and insn.operands[1].type == ARM64_OP_MEM:
-                    mem = insn.operands[1].mem
-                    target = prev_adrp[1] + mem.disp
-                    if DATA_START <= target <= DATA_END:
-                        hits.append((insn.address, target, prev_insn.address if prev_insn else 0))
-            except Exception:
-                pass
+for addr, size, mnem, op in md.disasm_lite(code, vmaddr):
+    if mnem == "adrp":
+        try:
+            # op is like "x0, #0x123000" (page offset)
+            imm = int(op.split("#")[1].split(",")[0], 0) << 12
+            prev_adrp = (addr, imm)
+        except Exception:
             prev_adrp = None
-        else:
-            prev_adrp = None
-        prev_insn = insn
+    elif mnem == "ldr" and prev_adrp:
+        try:
+            # op is like "x1, [x0, #0x10]"
+            if "[" in op and "#" in op:
+                off_v = int(op.split("#")[1].split("]")[0], 0)
+                target = prev_adrp[1] + off_v
+                if DATA_START <= target <= DATA_END:
+                    hits.append((addr, target))
+        except Exception:
+            pass
+        prev_adrp = None
+    else:
+        prev_adrp = None
 
-    print(f"\nFound {len(hits)} ADRP+LDR loads into __DATA")
-
-    # For each hit, print the surrounding instructions (to identify function context)
-    # Group by function start (nearest preceding 'stp x29, x30' or 'sub sp')
-    for addr, tgt, adrp_addr in hits[:100]:
-        print(f"  @0x{addr:x} (adrp 0x{adrp_addr:x}) -> 0x{tgt:x}")
-
-if __name__ == "__main__":
-    main()
+print(f"Found {len(hits)} ADRP+LDR pairs targeting __DATA")
+for a, t in hits[:500]:
+    print(f"  0x{a:x} -> 0x{t:x}")
