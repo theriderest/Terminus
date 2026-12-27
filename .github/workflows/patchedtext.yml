@@ -8,9 +8,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Install ipsw via snap
+      - name: Install ipsw via GitHub CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo snap install ipsw
+          gh release download -R blacktop/ipsw -p "*linux_x86_64.tar.gz"
+          tar -xzf *linux_x86_64.tar.gz
+          sudo mv ipsw /usr/local/bin/
           ipsw --version
 
       - name: Checkout reference repo
