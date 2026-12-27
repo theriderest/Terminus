@@ -8,9 +8,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Install ipsw tool
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sL https://github.com | tar -xz
+          gh release download --repo blacktop/ipsw --pattern "*linux_x86_64.tar.gz"
+          tar -xzf *linux_x86_64.tar.gz ipsw
           sudo mv ipsw /usr/local/bin/
+          ipsw version
 
       - name: Extract kernelcache from remote IPSW
         run: |
