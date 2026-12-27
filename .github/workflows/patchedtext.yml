@@ -7,9 +7,6 @@ jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Install ipsw tool
         env:
           GH_TOKEN: ${{ github.token }}
@@ -20,9 +17,9 @@ jobs:
           sudo mv ipsw /usr/local/bin/
           ipsw version
 
-      - name: Extract kernelcache from remote IPSW
+      - name: Extract kernelcache via ipsw.me API
         run: |
-          URL=$(jq -r '.firmware.ipsw_url' device_profiles/iphone17,3-24a446.json | xargs)
+          URL=$(curl -sL "https://ipsw.me" | jq -r '.url')
           echo "Using IPSW URL: $URL"
           ipsw extract --kernel --remote "$URL"
           KC=$(find . -name "kernelcache*" | head -n 1)
