@@ -8,8 +8,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Setup ipsw
-        uses: blacktop/setup-ipsw@v1
+      - name: Install ipsw via snap
+        run: |
+          sudo snap install ipsw
+          ipsw --version
 
       - name: Checkout reference repo
         uses: actions/checkout@v4
