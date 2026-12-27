@@ -8,34 +8,28 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Install blacktop/ipsw
-        run: |
-          set -euo pipefail
-          GH_API="https://github.com"
-          DOWNLOAD_URL=$(curl -fsSL "$GH_API" | jq -r '.assets[] | select(.name | test("linux_x86_64\\.tar\\.gz$")) | .browser_download_url')
-          echo "Downloading: $DOWNLOAD_URL"
-          curl -fsSL "$DOWNLOAD_URL" | tar -xz
-          sudo mv ipsw /usr/local/bin/
-          ipsw --version
+      - name: Setup ipsw
+        uses: blacktop/setup-ipsw@v1
 
-      - name: Extract iPhone17,3 24A446 kernelcache
+      - name: Checkout reference repo
+        uses: actions/checkout@v4
+        with:
+          repository: Cheese333334/terminus-iphone-air
+          path: ref-repo
+
+      - name: Download iPhone17,3 24A446 kernelcache
         run: |
-          set -euo pipefail
-          IPSW_API="https://ipsw.me"
-          IPSW_URL=$(curl -fsSL "$IPSW_API" | jq -r '.firmwares[] | select(.buildid=="24A446") | .url')
-          echo "IPSW URL: $IPSW_URL"
-          ipsw extract --kernel --remote "$IPSW_URL"
+          ipsw download ota --device iPhone17,3 --build 24A446 --kernel --confirm
           ls -lhR
 
-      - name: Clone reference repo and inspect kernelcache
+      - name: Print reference guide and inspect kernelcache
         run: |
-          REPO_URL="https://github.com"
-          git clone --depth 1 "$REPO_URL" ref-repo
+          echo "=== REFERENCE OFFSETS.md ==="
           cat ref-repo/docs/OFFSETS.md
-          echo "=== PATCH PREVIEW ==="
+          echo "=== REFERENCE Demo-iphone18,4.patch ==="
           cat ref-repo/patches/Demo-iphone18,4.patch
-          KC=$(find . -maxdepth 3 -name "kernelcache.release.*" | head -n 1)
-          echo "=== KERNELCACHE INFO: $KC ==="
+          KC=$(find . -name "kernelcache.release.*" | head -n 1)
+          echo "=== KERNELCACHE: $KC ==="
           ipsw kernel dec "$KC" -o "$KC.dec" || true
           TARGET_KC=$(ls "$KC.dec" "$KC" 2>/dev/null | head -n 1)
           ipsw kernel info "$TARGET_KC" || true
