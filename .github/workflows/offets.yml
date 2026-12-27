@@ -1,0 +1,28 @@
+name: Scan iPhone17,3 24A446 Kernelcache
+on:
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install ipsw and decompress kernelcache
+        run: |
+          curl -sL https://github.com | tar -xz
+          sudo mv ipsw /usr/local/bin/
+          KC_FILE=$(find . -maxdepth 3 -name "kernelcache.release*" | head -n 1)
+          echo "Found file: $KC_FILE"
+          ipsw kernel dec "$KC_FILE" -o kernel.decompressed
+          ls -lh kernel.decompressed
+          ipsw kernel version kernel.decompressed
+
+      - name: Check existing RemoteCall headers and kernel symbols
+        run: |
+          echo "=== Existing RemoteCall files ==="
+          find demo/ -maxdepth 4 -type f
+          head -n 120 demo/app/remotecall/offsets_*.h
+          echo "=== Kernel base & segments ==="
+          ipsw macho info kernel.decompressed | head -n 45
