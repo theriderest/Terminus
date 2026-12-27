@@ -84,7 +84,7 @@ jobs:
               print("No matching symbols (kernel is stripped).")
           EOF
 
-      - name: Scan and confirm function shapes
+      - name: Scan and confirm function shapes (0b1/0b2 region)
         run: |
           python3 - << 'PYEOF'
           import struct, mmap
@@ -164,24 +164,21 @@ jobs:
           rare.sort(key=lambda x: x[2])
           print(f"Rare hits: {len(rare)}")
 
-          # --- Focus regions ---
-          # 1) proc_iterate / proc_find area: funcs in 0xfffffff00b1xxxxx - 0xfffffff00b2xxxxx
-          # 2) convert_port_to_task area: funcs in 0xfffffff00ac0xxxx - 0xfffffff00ac6xxxx
-          targets_to_inspect = set()
-          for fs, a, t, n in rare:
-              if (0xfffffff00b100000 <= fs <= 0xfffffff00b2fffff) or \
-                 (0xfffffff00ac00000 <= fs <= 0xfffffff00ac6fffff):
-                  targets_to_inspect.add(fs)
+          # Print the rare hits in the 0b1/0b2 region so we see the global targets
+          region_hits = [(fs, a, t, n) for fs, a, t, n in rare
+                         if 0xfffffff00b100000 <= fs <= 0xfffffff00b2fffff]
+          print(f"Rare hits in 0b1/0b2 region: {len(region_hits)}")
+          for fs, a, t, n in region_hits[:200]:
+              print(f"  func 0x{fs:x} +{n:2d}: 0x{a:x} -> 0x{t:x}")
 
-          print(f"Functions to inspect: {len(targets_to_inspect)}")
+          targets_to_inspect = set(fs for fs, _, _, _ in region_hits)
+          print(f"Functions to disassemble: {len(targets_to_inspect)}")
 
-          # Disassemble each candidate function (first 40 instructions) and print
           def disasm_func(start_addr, max_insns=40):
-              # Find the start address in blob
               off = start_addr - vmaddr
               if off < 0 or off >= len(blob):
                   return []
-              sub = blob[off:off + 4 * max_insns * 2]  # ~80 instrs worth
+              sub = blob[off:off + 4 * max_insns * 2]
               out = []
               for i, (a, sz, mn, o) in enumerate(md.disasm_lite(sub, start_addr)):
                   if i >= max_insns:
@@ -191,7 +188,8 @@ jobs:
                       break
               return out
 
-          for fs in sorted(targets_to_inspect)[:60]:
+          # Only disassemble functions in the 0b1/0b2 region (cap at 80)
+          for fs in sorted(targets_to_inspect)[:80]:
               print(f"=== func 0x{fs:x} ===")
               for line in disasm_func(fs):
                   print(line)
