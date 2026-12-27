@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
@@ -16,39 +16,33 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build tools
+      - name: Select newest Xcode
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld llvm python3 python3-pip git curl
-          python3 -m pip install --quiet capstone
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Selecting: $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
-      - name: Download iPhoneOS 27.0 SDK
-        run: |
-          # Clone the SDK repo (or download only the iPhoneOS27.0.sdk tarball)
-          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/ios-sdks
-          ls /tmp/ios-sdks
-
-      - name: Set SDK path
+      - name: Fetch iPhoneOS 27.0 SDK
         id: sdk
         run: |
-          SDKS=$(find /tmp/ios-sdks -maxdepth 2 -type d -name "*.sdk" | head -n 1)
-          echo "Using SDK: $SDKS"
-          echo "sdk_path=$SDKS" >> "$GITHUB_OUTPUT"
+          git clone --depth 1 https://github.com/xybp888/iOS-SDKs /tmp/ios-sdks
+          SDK=$(find /tmp/ios-sdks -maxdepth 3 -type d -name "iPhoneOS27.0.sdk" | head -n 1)
+          if [ -z "$SDK" ]; then
+            echo "iPhoneOS27.0.sdk not found; listing:"
+            find /tmp/ios-sdks -maxdepth 3 -type d | head -40
+            exit 1
+          fi
+          echo "SDK=$SDK"
+          echo "sdk_path=$SDK" >> "$GITHUB_OUTPUT"
 
-      - name: Build Demo (arm64e) with clang + ld64.lld
+      - name: Build Demo (arm64e) against iOS 27 SDK
         working-directory: demo
         run: |
           set -euo pipefail
           PROJ=$(ls -d *.xcodeproj | head -n 1)
           SDK="${{ steps.sdk.outputs.sdk_path }}"
-
-          # Generate compile/link commands from xcodeproj using xcodebuild -showBuildSettings
-          xcodebuild -project "$PROJ" -scheme Demo -configuration Release \
-            -sdk iphoneos -showBuildSettings > /tmp/buildsettings.txt || true
-
-          # Use clang with the iOS 27 SDK to compile all sources listed in project.pbxproj
-          # For full Xcode project support, you may need xcbuild or tuist; here we
-          # demonstrate the minimal override:
           xcodebuild \
             -project "$PROJ" \
             -scheme Demo \
@@ -66,12 +60,16 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             build 2>&1 | tee ../build.log
 
-      - name: Package IPA
+      - name: Package IPA (with HWX carriers)
         run: |
           set -e
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then echo "No Demo.app found"; exit 1; fi
+          if [ -z "$APP_PATH" ]; then
+            echo "No Demo.app found, failing."
+            exit 1
+          fi
           find . -name "*.hwx" -exec cp -f {} "$APP_PATH/" \;
+          echo "=== Bundled files inside Demo.app ==="
           ls -la "$APP_PATH"
           rm -rf Payload Terminus-Demo-iPhone16-unsigned.ipa
           mkdir -p Payload
@@ -85,3 +83,10 @@ jobs:
           name: Terminus-Demo-iPhone16-ipa
           path: Terminus-Demo-iPhone16-unsigned.ipa
           if-no-files-found: error
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
