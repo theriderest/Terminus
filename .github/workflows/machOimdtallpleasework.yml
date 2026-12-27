@@ -1,0 +1,78 @@
+name: Scan iPhone17,3 24A446 Kernelcache
+on:
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Decompress kernelcache and inspect repo offsets
+        run: |
+          cat demo/app/remotecall/offsets_24a94425.h
+          cat demo/app/demo_target.m
+
+          sudo apt-get update && sudo apt-get install -y liblzfse-dev
+
+          KC_FILE=$(find . -maxdepth 3 -name "kernelcache.release*" | head -n 1)
+          echo "Found kernelcache: $KC_FILE"
+
+          python3 - "$KC_FILE" << 'EOF'
+          import sys, ctypes, struct
+          data = open(sys.argv[1], "rb").read()
+          idx = data.find(b"bvx2")
+          assert idx != -1, "bvx2 magic not found"
+          comp = data[idx:]
+          print(f"Stripped IM4P header ({idx} bytes), compressed size: {len(comp)}")
+          lib = ctypes.CDLL("liblzfse.so")
+          lib.lzfse_decode_buffer.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
+          lib.lzfse_decode_buffer.restype = ctypes.c_size_t
+          out_cap = 160 * 1024 * 1024
+          out_buf = ctypes.create_string_buffer(out_cap)
+          dec_size = lib.lzfse_decode_buffer(out_buf, out_cap, comp, len(comp), None)
+          assert dec_size > 0, "LZFSE decompression failed"
+          open("/tmp/kernel.macho", "wb").write(out_buf.raw[:dec_size])
+          print(f"Decompressed kernel.macho: {dec_size} bytes")
+          with open("/tmp/kernel.macho", "rb") as f:
+              magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, _ = struct.unpack("<IIIIIIII", f.read(32))
+              print(f"Mach-O Magic: {hex(magic)}, CPU: {hex(cputype)}, Load Commands: {ncmds}")
+              for _ in range(ncmds):
+                  pos = f.tell()
+                  cmd, cmdsize = struct.unpack("<II", f.read(8))
+                  if cmd == 0x19:
+                      segname, vmaddr, vmsize, fileoff, filesize = struct.unpack("<16sQQQQ", f.read(48))
+                      name = segname.split(b"\x00")[0].decode()
+                      if vmsize > 0:
+                          print(f"Segment {name:16s} vmaddr={hex(vmaddr)} vmsize={hex(vmsize)} fileoff={hex(fileoff)} filesize={hex(filesize)}")
+                  f.seek(pos + cmdsize)
+          EOF
+
+      - name: Install Ghidra
+        run: |
+          curl -L -o /tmp/ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.2.1_build/ghidra_11.2.1_PUBLIC_20241105.zip
+          unzip -q /tmp/ghidra.zip -d /opt
+
+      - name: Run Ghidra headless derivation
+        run: |
+          /opt/ghidra_11.2.1_PUBLIC/support/analyzeHeadless /tmp/proj Terminus \
+            -import /tmp/kernel.macho \
+            -postScript DeriveOffsets.py \
+            -scriptPath .github/ghidra_scripts \
+            -deleteProject
+
+      - name: Upload kernel.macho artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-macho-iphone17,3-24A446
+          path: /tmp/kernel.macho
+          retention-days: 7
+
+      - name: Upload offsets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offsets-24a446
+          path: offsets_24a446.h
