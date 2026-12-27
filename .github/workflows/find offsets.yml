@@ -1,0 +1,35 @@
+name: Find iPhone17,3 24A446 RemoteCall Offsets
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  find-offsets:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Download kernelcache from draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download kc-temp --repo ${{ github.repository }} --pattern "kernelcache.release*"
+
+      - name: Install ipsw & capstone and decompress
+        run: |
+          curl -sL https://github.com | tar -xz
+          sudo mv ipsw /usr/local/bin/
+          pip3 install capstone macholib
+          KC_FILE=$(ls kernelcache.release* | head -n 1)
+          ipsw kernel dec "$KC_FILE"
+          ipsw kernel version *.decompressed
+
+      - name: Inspect reference offsets and scan 24A446
+        run: |
+          echo "=== Reference RemoteCall headers in repo ==="
+          head -n 100 demo/app/remotecall/offsets_*.h
+          echo "=== kernelcache segments ==="
+          ipsw macho info *.decompressed | head -n 45
