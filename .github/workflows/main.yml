@@ -1,0 +1,83 @@
+name: Build Terminus Demo IPA (iPhone 16)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select newest Xcode
+        id: pickxcode
+        run: |
+          set -e
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Selecting: $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+          if xcodebuild -showsdks | grep -qi "iphoneos27"; then
+            echo "has_ios27=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios27=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Demo (arm64e)
+        working-directory: demo
+        run: |
+          set -euo pipefail
+          PROJ=$(ls -d *.xcodeproj | head -n 1)
+
+          EXTRA_ARGS=()
+          if [ "${{ steps.pickxcode.outputs.has_ios27 }}" != "true" ]; then
+            EXTRA_ARGS+=("IPHONEOS_DEPLOYMENT_TARGET=18.5")
+          fi
+
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme Demo \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ../build \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build | tee ../build.log
+
+      - name: Package IPA (with A18 s9 carriers)
+        run: |
+          set -e
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No Demo.app found, failing."
+            exit 1
+          fi
+
+          # Ensure A18 (s9) HWX carriers from resources/ are bundled inside Demo.app
+          cp -f resources/*s9*.hwx "$APP_PATH/" 2>/dev/null || true
+
+          rm -rf Payload Terminus-Demo-iPhone16-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r Terminus-Demo-iPhone16-unsigned.ipa Payload
+          ls -lh Terminus-Demo-iPhone16-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-Demo-iPhone16-ipa
+          path: Terminus-Demo-iPhone16-unsigned.ipa
+          if-no-files-found: error
