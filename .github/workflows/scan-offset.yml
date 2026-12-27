@@ -64,9 +64,9 @@ jobs:
           found_any = False
           for _ in range(ncmds):
               cmd, cmdsize = struct.unpack_from("<II", data, off)
-              if cmd == 0x2:  # LC_SYMTAB
+              if cmd == 0x2:
                   symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off+8)
-                  print(f"LC_SYMTAB: symoff=0x{symoff:x} nsyms={nsyms} stroff=0x{stroff:x} strsize={strsize}")
+                  print(f"LC_SYMTAB: nsyms={nsyms}")
                   for i in range(nsyms):
                       n_strx = struct.unpack_from("<I", data, symoff + i*16)[0]
                       if n_strx == 0 or n_strx >= strsize:
@@ -84,14 +84,16 @@ jobs:
               print("No matching symbols (kernel is stripped).")
           EOF
 
-      - name: Scan for RemoteCall globals (tight filter)
+      - name: Scan for RemoteCall globals (rare-target filter)
         run: |
           python3 - << 'PYEOF'
           import struct, mmap
+          from collections import Counter
           from capstone import *
 
           PATH = "/tmp/kernel.macho"
-          DATA_START, DATA_END = 0xfffffff00b6b0000, 0xfffffff00b9a0000
+          # Expanded: include __DATA_CONST (early globals) and __DATA (late globals)
+          DATA_START, DATA_END = 0xfffffff007dd0000, 0xfffffff00b9a0000
 
           def parse_segments(mm):
               magic = struct.unpack_from("<I", mm, 0)[0]
@@ -156,7 +158,12 @@ jobs:
                   else:
                       prev_adrp = None
 
-          print(f"Found {len(hits)} tight prologue-near ADRP+LDR pairs targeting __DATA")
-          for fs, a, t, n in hits[:1000]:
+          target_counts = Counter(t for _, _, t, _ in hits)
+          print(f"Total hits: {len(hits)}, unique targets: {len(target_counts)}")
+
+          rare = [(fs, a, t, n) for fs, a, t, n in hits if target_counts[t] <= 3]
+          rare.sort(key=lambda x: x[2])
+          print(f"Rare hits (target loaded <= 3 times): {len(rare)}")
+          for fs, a, t, n in rare[:300]:
               print(f"  func 0x{fs:x} +{n:2d}: 0x{a:x} -> 0x{t:x}")
           PYEOF
