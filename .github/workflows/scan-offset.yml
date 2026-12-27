@@ -6,7 +6,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -49,7 +49,42 @@ jobs:
           print(f"Decompressed kernel.macho: {dec} bytes")
           EOF
 
-      - name: Scan for RemoteCall globals (capstone)
+      - name: Check exported symbols for RemoteCall functions
+        run: |
+          python3 - << 'EOF'
+          import struct
+          data = open("/tmp/kernel.macho", "rb").read()
+          ncmds = struct.unpack_from("<I", data, 16)[0]
+          off = 32
+          found = []
+          for _ in range(ncmds):
+              cmd, cmdsize = struct.unpack_from("<II", data, off)
+              if cmd == 0x2:  # LC_SYMTAB
+                  symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off+8)
+                  print(f"LC_SYMTAB: symoff=0x{symoff:x} nsyms={nsyms} stroff=0x{stroff:x} strsize={strsize}")
+                  targets = [b"proc_iterate", b"proc_find", b"convert_port_to_task", b"shared_region_update_task"]
+                  for i in range(nsyms):
+                      n_strx = struct.unpack_from("<I", data, symoff + i*16)[0]
+                      if n_strx == 0 or n_strx >= strsize:
+                          continue
+                      end = data.find(b'\0', stroff + n_strx)
+                      name = data[stroff + n_strx:end]
+                      for t in targets:
+                          if t in name:
+                              n_type = data[symoff + i*16 + 4]
+                              n_sect = data[symoff + i*16 + 5]
+                              n_desc = struct.unpack_from("<H", data, symoff + i*16 + 6)[0]
+                              n_value = struct.unpack_from("<Q", data, symoff + i*16 + 8)[0]
+                              print(f"  SYM: {name.decode(errors='replace')} type=0x{n_type:x} sect={n_sect} desc=0x{n_desc:x} addr=0x{n_value:x}")
+                              found.append((name, n_value))
+              off += cmdsize
+          if not found:
+              print("No matching symbols in LC_SYMTAB (stripped kernel).")
+          EOF
+          echo "=== strings check ==="
+          strings /tmp/kernel.macho | grep -iE "proc_iterate|proc_find|convert_port_to_task|shared_region_update_task" | head -20 || true
+
+      - name: Scan for RemoteCall globals (filtered)
         run: |
           python3 - << 'PYEOF'
           import struct, mmap
@@ -84,9 +119,27 @@ jobs:
               md.skipdata = True
 
               blob = mm[fileoff:fileoff+filesize]
+
+              # Walk instructions and track function starts by prologue patterns:
+              #   stp x29, x30, [sp, #-...]!  or  sub sp, sp, #...
+              # Only report ADRP+LDR if it's within the first 40 instructions of a function.
               hits = []
               prev_adrp = None
+              func_start = None
+              instr_since_start = 9999
+
               for addr, size, mnem, op in md.disasm_lite(blob, vmaddr):
+                  # Detect prologue
+                  if mnem == "stp" and "x29, x30" in op:
+                      func_start = addr
+                      instr_since_start = 0
+                  elif mnem == "sub" and op.startswith("sp, sp,"):
+                      if func_start is None or instr_since_start > 10:
+                          func_start = addr
+                          instr_since_start = 0
+                  else:
+                      instr_since_start += 1
+
                   if mnem == "adrp":
                       try:
                           imm = int(op.split("#")[1].split(",")[0], 0)
@@ -99,14 +152,15 @@ jobs:
                               off_v = int(op.split("#")[1].split("]")[0], 0)
                               target = prev_adrp[1] + off_v
                               if DATA_START <= target <= DATA_END:
-                                  hits.append((addr, target))
+                                  if func_start is not None and instr_since_start <= 40:
+                                      hits.append((func_start, addr, target, instr_since_start))
                       except Exception:
                           pass
                       prev_adrp = None
                   else:
                       prev_adrp = None
 
-          print(f"Found {len(hits)} ADRP+LDR pairs targeting __DATA")
-          for a, t in hits[:500]:
-              print(f"  0x{a:x} -> 0x{t:x}")
+          print(f"Found {len(hits)} prologue-near ADRP+LDR pairs targeting __DATA")
+          for fs, a, t, n in hits[:1000]:
+              print(f"  func 0x{fs:x} +{n:2d}: 0x{a:x} -> 0x{t:x}")
           PYEOF
