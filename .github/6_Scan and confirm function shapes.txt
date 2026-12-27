@@ -1,0 +1,2499 @@
+﻿2026-12-27T17:36:20.1542506Z ##[group]Run python3 - << 'PYEOF'
+2026-12-27T17:36:20.1543217Z [36;1mpython3 - << 'PYEOF'[0m
+2026-12-27T17:36:20.1543738Z [36;1mimport struct, mmap[0m
+2026-12-27T17:36:20.1544249Z [36;1mfrom collections import Counter[0m
+2026-12-27T17:36:20.1544750Z [36;1mfrom capstone import *[0m
+2026-12-27T17:36:20.1545194Z [36;1m[0m
+2026-12-27T17:36:20.1545570Z [36;1mPATH = "/tmp/kernel.macho"[0m
+2026-12-27T17:36:20.1546362Z [36;1mDATA_START, DATA_END = 0xfffffff007dd0000, 0xfffffff00b9a0000[0m
+2026-12-27T17:36:20.1546956Z [36;1m[0m
+2026-12-27T17:36:20.1547306Z [36;1mdef parse_segments(mm):[0m
+2026-12-27T17:36:20.1547832Z [36;1m    magic = struct.unpack_from("<I", mm, 0)[0][0m
+2026-12-27T17:36:20.1548356Z [36;1m    assert magic == 0xfeedfacf, hex(magic)[0m
+2026-12-27T17:36:20.1549008Z [36;1m    ncmds = struct.unpack_from("<I", mm, 16)[0][0m
+2026-12-27T17:36:20.1549518Z [36;1m    off = 32[0m
+2026-12-27T17:36:20.1549913Z [36;1m    for _ in range(ncmds):[0m
+2026-12-27T17:36:20.1550492Z [36;1m        cmd, cmdsize = struct.unpack_from("<II", mm, off)[0m
+2026-12-27T17:36:20.1551212Z [36;1m        if cmd == 0x19:[0m
+2026-12-27T17:36:20.1551793Z [36;1m            segname = mm[off+8:off+24].split(b'\0')[0].decode()[0m
+2026-12-27T17:36:20.1552574Z [36;1m            vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", mm, off+24)[0m
+2026-12-27T17:36:20.1553364Z [36;1m            yield segname, vmaddr, vmsize, fileoff, filesize[0m
+2026-12-27T17:36:20.1553941Z [36;1m        off += cmdsize[0m
+2026-12-27T17:36:20.1554432Z [36;1m[0m
+2026-12-27T17:36:20.1554855Z [36;1mwith open(PATH, "rb") as f:[0m
+2026-12-27T17:36:20.1555417Z [36;1m    mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)[0m
+2026-12-27T17:36:20.1555953Z [36;1m    text = None[0m
+2026-12-27T17:36:20.1556603Z [36;1m    for name, vmaddr, vmsize, fileoff, filesize in parse_segments(mm):[0m
+2026-12-27T17:36:20.1557210Z [36;1m        if name == "__TEXT_EXEC":[0m
+2026-12-27T17:36:20.1557755Z [36;1m            text = (vmaddr, filesize, fileoff)[0m
+2026-12-27T17:36:20.1558261Z [36;1m            break[0m
+2026-12-27T17:36:20.1558769Z [36;1m    vmaddr, filesize, fileoff = text[0m
+2026-12-27T17:36:20.1559242Z [36;1m[0m
+2026-12-27T17:36:20.1559681Z [36;1m    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)[0m
+2026-12-27T17:36:20.1560208Z [36;1m    md.skipdata = True[0m
+2026-12-27T17:36:20.1560789Z [36;1m[0m
+2026-12-27T17:36:20.1561160Z [36;1m    blob = mm[fileoff:fileoff+filesize][0m
+2026-12-27T17:36:20.1561660Z [36;1m[0m
+2026-12-27T17:36:20.1561945Z [36;1m    hits = [][0m
+2026-12-27T17:36:20.1562238Z [36;1m    prev_adrp = None[0m
+2026-12-27T17:36:20.1562597Z [36;1m    func_start = None[0m
+2026-12-27T17:36:20.1562895Z [36;1m    instr_since_start = 9999[0m
+2026-12-27T17:36:20.1563254Z [36;1m[0m
+2026-12-27T17:36:20.1563610Z [36;1m    for addr, size, mnem, op in md.disasm_lite(blob, vmaddr):[0m
+2026-12-27T17:36:20.1564041Z [36;1m        if mnem == "stp" and "x29, x30" in op:[0m
+2026-12-27T17:36:20.1564406Z [36;1m            func_start = addr[0m
+2026-12-27T17:36:20.1564745Z [36;1m            instr_since_start = 0[0m
+2026-12-27T17:36:20.1565139Z [36;1m        elif mnem == "sub" and op.startswith("sp, sp,"):[0m
+2026-12-27T17:36:20.1565657Z [36;1m            if func_start is None or instr_since_start > 10:[0m
+2026-12-27T17:36:20.1566037Z [36;1m                func_start = addr[0m
+2026-12-27T17:36:20.1566607Z [36;1m                instr_since_start = 0[0m
+2026-12-27T17:36:20.1567051Z [36;1m        else:[0m
+2026-12-27T17:36:20.1567382Z [36;1m            instr_since_start += 1[0m
+2026-12-27T17:36:20.1567729Z [36;1m[0m
+2026-12-27T17:36:20.1567975Z [36;1m        if mnem == "adrp":[0m
+2026-12-27T17:36:20.1568314Z [36;1m            try:[0m
+2026-12-27T17:36:20.1568690Z [36;1m                imm = int(op.split("#")[1].split(",")[0], 0)[0m
+2026-12-27T17:36:20.1569086Z [36;1m                prev_adrp = (addr, imm)[0m
+2026-12-27T17:36:20.1569494Z [36;1m            except Exception:[0m
+2026-12-27T17:36:20.1569930Z [36;1m                prev_adrp = None[0m
+2026-12-27T17:36:20.1570903Z [36;1m        elif mnem == "ldr" and prev_adrp:[0m
+2026-12-27T17:36:20.1571244Z [36;1m            try:[0m
+2026-12-27T17:36:20.1571585Z [36;1m                if "[" in op and "#" in op:[0m
+2026-12-27T17:36:20.1571986Z [36;1m                    off_v = int(op.split("#")[1].split("]")[0], 0)[0m
+2026-12-27T17:36:20.1572420Z [36;1m                    target = prev_adrp[1] + off_v[0m
+2026-12-27T17:36:20.1572837Z [36;1m                    if DATA_START <= target <= DATA_END:[0m
+2026-12-27T17:36:20.1573295Z [36;1m                        if func_start is not None and instr_since_start <= 5:[0m
+2026-12-27T17:36:20.1573908Z [36;1m                            hits.append((func_start, addr, target, instr_since_start))[0m
+2026-12-27T17:36:20.1574394Z [36;1m            except Exception:[0m
+2026-12-27T17:36:20.1574832Z [36;1m                pass[0m
+2026-12-27T17:36:20.1575228Z [36;1m            prev_adrp = None[0m
+2026-12-27T17:36:20.1575540Z [36;1m        else:[0m
+2026-12-27T17:36:20.1575863Z [36;1m            prev_adrp = None[0m
+2026-12-27T17:36:20.1576459Z [36;1m[0m
+2026-12-27T17:36:20.1576785Z [36;1mtarget_counts = Counter(t for _, _, t, _ in hits)[0m
+2026-12-27T17:36:20.1577310Z [36;1mprint(f"Total hits: {len(hits)}, unique targets: {len(target_counts)}")[0m
+2026-12-27T17:36:20.1577819Z [36;1m[0m
+2026-12-27T17:36:20.1578275Z [36;1mrare = [(fs, a, t, n) for fs, a, t, n in hits if target_counts[t] <= 3][0m
+2026-12-27T17:36:20.1578693Z [36;1mrare.sort(key=lambda x: x[2])[0m
+2026-12-27T17:36:20.1579021Z [36;1mprint(f"Rare hits: {len(rare)}")[0m
+2026-12-27T17:36:20.1579356Z [36;1m[0m
+2026-12-27T17:36:20.1579638Z [36;1m# --- Focus regions ---[0m
+2026-12-27T17:36:20.1580117Z [36;1m# 1) proc_iterate / proc_find area: funcs in 0xfffffff00b1xxxxx - 0xfffffff00b2xxxxx[0m
+2026-12-27T17:36:20.1580722Z [36;1m# 2) convert_port_to_task area: funcs in 0xfffffff00ac0xxxx - 0xfffffff00ac6xxxx[0m
+2026-12-27T17:36:20.1581213Z [36;1mtargets_to_inspect = set()[0m
+2026-12-27T17:36:20.1581545Z [36;1mfor fs, a, t, n in rare:[0m
+2026-12-27T17:36:20.1581918Z [36;1m    if (0xfffffff00b100000 <= fs <= 0xfffffff00b2fffff) or \[0m
+2026-12-27T17:36:20.1582368Z [36;1m       (0xfffffff00ac00000 <= fs <= 0xfffffff00ac6fffff):[0m
+2026-12-27T17:36:20.1582796Z [36;1m        targets_to_inspect.add(fs)[0m
+2026-12-27T17:36:20.1583223Z [36;1m[0m
+2026-12-27T17:36:20.1583555Z [36;1mprint(f"Functions to inspect: {len(targets_to_inspect)}")[0m
+2026-12-27T17:36:20.1583938Z [36;1m[0m
+2026-12-27T17:36:20.1584351Z [36;1m# Disassemble each candidate function (first 40 instructions) and print[0m
+2026-12-27T17:36:20.1584846Z [36;1mdef disasm_func(start_addr, max_insns=40):[0m
+2026-12-27T17:36:20.1585212Z [36;1m    # Find the start address in blob[0m
+2026-12-27T17:36:20.1585561Z [36;1m    off = start_addr - vmaddr[0m
+2026-12-27T17:36:20.1585927Z [36;1m    if off < 0 or off >= len(blob):[0m
+2026-12-27T17:36:20.1586409Z [36;1m        return [][0m
+2026-12-27T17:36:20.1586801Z [36;1m    sub = blob[off:off + 4 * max_insns * 2]  # ~80 instrs worth[0m
+2026-12-27T17:36:20.1587184Z [36;1m    out = [][0m
+2026-12-27T17:36:20.1587592Z [36;1m    for i, (a, sz, mn, o) in enumerate(md.disasm_lite(sub, start_addr)):[0m
+2026-12-27T17:36:20.1588034Z [36;1m        if i >= max_insns:[0m
+2026-12-27T17:36:20.1588344Z [36;1m            break[0m
+2026-12-27T17:36:20.1588686Z [36;1m        out.append(f"    0x{a:x}: {mn} {o}")[0m
+2026-12-27T17:36:20.1589027Z [36;1m        if mn == "ret":[0m
+2026-12-27T17:36:20.1589312Z [36;1m            break[0m
+2026-12-27T17:36:20.1589652Z [36;1m    return out[0m
+2026-12-27T17:36:20.1589927Z [36;1m[0m
+2026-12-27T17:36:20.1590259Z [36;1mfor fs in sorted(targets_to_inspect)[:60]:[0m
+2026-12-27T17:36:20.1590612Z [36;1m    print(f"=== func 0x{fs:x} ===")[0m
+2026-12-27T17:36:20.1590935Z [36;1m    for line in disasm_func(fs):[0m
+2026-12-27T17:36:20.1591309Z [36;1m        print(line)[0m
+2026-12-27T17:36:20.1591686Z [36;1mPYEOF[0m
+2026-12-27T17:36:20.1619767Z shell: /usr/bin/bash -e {0}
+2026-12-27T17:36:20.1620217Z ##[endgroup]
+2026-12-27T17:36:40.1815609Z Total hits: 12334, unique targets: 3398
+2026-12-27T17:36:40.1816522Z Rare hits: 4170
+2026-12-27T17:36:40.1816983Z Functions to inspect: 864
+2026-12-27T17:36:40.1817405Z === func 0xfffffff00ac05de0 ===
+2026-12-27T17:36:40.1817915Z     0xfffffff00ac05de0: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.1818495Z     0xfffffff00ac05de4: add x29, sp, #0x20
+2026-12-27T17:36:40.1818923Z     0xfffffff00ac05de8: mov x19, x0
+2026-12-27T17:36:40.1819390Z     0xfffffff00ac05dec: bl #0xfffffff00ac05e6c
+2026-12-27T17:36:40.1819969Z     0xfffffff00ac05df0: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.1820537Z     0xfffffff00ac05df4: ldr w20, [x8, #0xec8]
+2026-12-27T17:36:40.1821079Z     0xfffffff00ac05df8: cbz w20, #0xfffffff00ac05e30
+2026-12-27T17:36:40.1821567Z     0xfffffff00ac05dfc: mov w21, #0
+2026-12-27T17:36:40.1822086Z     0xfffffff00ac05e00: ldr x8, [x19, #0x10]
+2026-12-27T17:36:40.1822607Z     0xfffffff00ac05e04: sxtw x9, w21
+2026-12-27T17:36:40.1823183Z     0xfffffff00ac05e08: add x10, x8, x9, lsl #7
+2026-12-27T17:36:40.1823797Z     0xfffffff00ac05e0c: eor x16, x8, x10
+2026-12-27T17:36:40.1824365Z     0xfffffff00ac05e10: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.1825020Z     0xfffffff00ac05e14: b.eq #0xfffffff00ac05e1c
+2026-12-27T17:36:40.1825604Z     0xfffffff00ac05e18: movk x10, #0xc8a2, lsl #48
+2026-12-27T17:36:40.1826320Z     0xfffffff00ac05e1c: add x0, x10, #0x54
+2026-12-27T17:36:40.1826936Z     0xfffffff00ac05e20: bl #0xfffffff00abd9ff4
+2026-12-27T17:36:40.1827468Z     0xfffffff00ac05e24: add w21, w21, #1
+2026-12-27T17:36:40.1827986Z     0xfffffff00ac05e28: cmp w20, w21
+2026-12-27T17:36:40.1828549Z     0xfffffff00ac05e2c: b.ne #0xfffffff00ac05e00
+2026-12-27T17:36:40.1829260Z     0xfffffff00ac05e30: ldr x1, [x19, #0x10]
+2026-12-27T17:36:40.1829923Z     0xfffffff00ac05e34: str xzr, [x19, #0x10]
+2026-12-27T17:36:40.1830497Z     0xfffffff00ac05e38: lsl x2, x20, #7
+2026-12-27T17:36:40.1831076Z     0xfffffff00ac05e3c: adrp x8, #0xfffffff007ea2000
+2026-12-27T17:36:40.1831664Z     0xfffffff00ac05e40: add x8, x8, #0xef0
+2026-12-27T17:36:40.1832218Z     0xfffffff00ac05e44: orr x0, x8, #1
+2026-12-27T17:36:40.1832739Z     0xfffffff00ac05e48: bl #0xfffffff00abcffb0
+2026-12-27T17:36:40.1833381Z     0xfffffff00ac05e4c: adrp x0, #0xfffffff007e8c000
+2026-12-27T17:36:40.1834392Z     0xfffffff00ac05e50: add x0, x0, #0xcb8
+2026-12-27T17:36:40.1834912Z     0xfffffff00ac05e54: mov x1, x19
+2026-12-27T17:36:40.1835569Z     0xfffffff00ac05e58: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.1836118Z     0xfffffff00ac05e5c: ldp x20, x19, [sp, #0x10]
+2026-12-27T17:36:40.1836879Z     0xfffffff00ac05e60: ldp x22, x21, [sp], #0x30
+2026-12-27T17:36:40.1837415Z     0xfffffff00ac05e64: autibsp 
+2026-12-27T17:36:40.1837952Z     0xfffffff00ac05e68: b #0xfffffff00ac47980
+2026-12-27T17:36:40.1838522Z     0xfffffff00ac05e6c: pacibsp 
+2026-12-27T17:36:40.1839006Z     0xfffffff00ac05e70: sub sp, sp, #0x140
+2026-12-27T17:36:40.1839603Z     0xfffffff00ac05e74: stp x28, x27, [sp, #0xe0]
+2026-12-27T17:36:40.1840186Z     0xfffffff00ac05e78: stp x26, x25, [sp, #0xf0]
+2026-12-27T17:36:40.1840957Z     0xfffffff00ac05e7c: stp x24, x23, [sp, #0x100]
+2026-12-27T17:36:40.1841520Z === func 0xfffffff00ac08918 ===
+2026-12-27T17:36:40.1842079Z     0xfffffff00ac08918: stp x29, x30, [sp, #0x70]
+2026-12-27T17:36:40.1842625Z     0xfffffff00ac0891c: add x29, sp, #0x70
+2026-12-27T17:36:40.1843183Z     0xfffffff00ac08920: adrp x8, #0xfffffff00b7f8000
+2026-12-27T17:36:40.1843788Z     0xfffffff00ac08924: ldr w8, [x8, #0xbd0]
+2026-12-27T17:36:40.1844378Z     0xfffffff00ac08928: adrp x9, #0xfffffff00b7f8000
+2026-12-27T17:36:40.1844951Z     0xfffffff00ac0892c: ldr w9, [x9, #0xbd4]
+2026-12-27T17:36:40.1845468Z     0xfffffff00ac08930: cmp w8, w9
+2026-12-27T17:36:40.1846055Z     0xfffffff00ac08934: b.ne #0xfffffff00ac08958
+2026-12-27T17:36:40.1846740Z     0xfffffff00ac08938: ldp x29, x30, [sp, #0x70]
+2026-12-27T17:36:40.1847326Z     0xfffffff00ac0893c: ldp x20, x19, [sp, #0x60]
+2026-12-27T17:36:40.1848094Z     0xfffffff00ac08940: ldp x22, x21, [sp, #0x50]
+2026-12-27T17:36:40.1848639Z     0xfffffff00ac08944: ldp x24, x23, [sp, #0x40]
+2026-12-27T17:36:40.1849231Z     0xfffffff00ac08948: ldp x26, x25, [sp, #0x30]
+2026-12-27T17:36:40.1850524Z     0xfffffff00ac0894c: ldp x28, x27, [sp, #0x20]
+2026-12-27T17:36:40.1851161Z     0xfffffff00ac08950: add sp, sp, #0x80
+2026-12-27T17:36:40.1851711Z     0xfffffff00ac08954: retab 
+2026-12-27T17:36:40.1852263Z     0xfffffff00ac08958: mrs x19, tpidr_el1
+2026-12-27T17:36:40.1852780Z     0xfffffff00ac0895c: mrs x8, daif
+2026-12-27T17:36:40.1853335Z     0xfffffff00ac08960: tbz w8, #9, #0xfffffff00ac08b6c
+2026-12-27T17:36:40.1854063Z     0xfffffff00ac08964: and x8, x8, #0x1c0
+2026-12-27T17:36:40.1854587Z     0xfffffff00ac08968: cmp x8, #0x1c0
+2026-12-27T17:36:40.1855141Z     0xfffffff00ac0896c: b.eq #0xfffffff00ac08974
+2026-12-27T17:36:40.1855683Z     0xfffffff00ac08970: msr daifset, #7
+2026-12-27T17:36:40.1856316Z     0xfffffff00ac08974: cmp x8, #0x1c0
+2026-12-27T17:36:40.1856943Z     0xfffffff00ac08978: cset w21, ne
+2026-12-27T17:36:40.1857447Z     0xfffffff00ac0897c: ldr w8, [x19, #0x1c0]
+2026-12-27T17:36:40.1857999Z     0xfffffff00ac08980: add w8, w8, #1
+2026-12-27T17:36:40.1858527Z     0xfffffff00ac08984: str w8, [x19, #0x1c0]
+2026-12-27T17:36:40.1859147Z     0xfffffff00ac08988: adrp x20, #0xfffffff00b7f8000
+2026-12-27T17:36:40.1859726Z     0xfffffff00ac0898c: add x20, x20, #0xbb0
+2026-12-27T17:36:40.1860281Z     0xfffffff00ac08990: ldxr x8, [x20]
+2026-12-27T17:36:40.1860817Z     0xfffffff00ac08994: cbnz x8, #0xfffffff00ac08b70
+2026-12-27T17:36:40.1861353Z     0xfffffff00ac08998: casa x8, x19, [x20]
+2026-12-27T17:36:40.1862016Z     0xfffffff00ac0899c: cmp x8, #0
+2026-12-27T17:36:40.1862545Z     0xfffffff00ac089a0: b.ne #0xfffffff00ac08b74
+2026-12-27T17:36:40.1863146Z     0xfffffff00ac089a4: adrp x8, #0xfffffff00b7f8000
+2026-12-27T17:36:40.1863721Z     0xfffffff00ac089a8: ldr w8, [x8, #0xbd8]
+2026-12-27T17:36:40.1864291Z     0xfffffff00ac089ac: adrp x9, #0xfffffff007de9000
+2026-12-27T17:36:40.1864916Z     0xfffffff00ac089b0: ldr w9, [x9, #0x34c]
+2026-12-27T17:36:40.1865693Z     0xfffffff00ac089b4: add w9, w8, w9, lsl #1
+2026-12-27T17:36:40.1866389Z === func 0xfffffff00ac0f7d0 ===
+2026-12-27T17:36:40.1866920Z     0xfffffff00ac0f7d0: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.1867686Z     0xfffffff00ac0f7d4: add x29, sp, #0x20
+2026-12-27T17:36:40.1868312Z     0xfffffff00ac0f7d8: adrp x9, #0xfffffff00b789000
+2026-12-27T17:36:40.1868843Z     0xfffffff00ac0f7dc: ldr w8, [x9, #0xe1c]
+2026-12-27T17:36:40.1869425Z     0xfffffff00ac0f7e0: cbz w8, #0xfffffff00ac0f80c
+2026-12-27T17:36:40.1870003Z     0xfffffff00ac0f7e4: cmp w8, #0x32
+2026-12-27T17:36:40.1870531Z     0xfffffff00ac0f7e8: b.ge #0xfffffff00ac0fa7c
+2026-12-27T17:36:40.1871063Z     0xfffffff00ac0f7ec: mov w8, #0x32
+2026-12-27T17:36:40.1871606Z     0xfffffff00ac0f7f0: str w8, [x9, #0xe1c]
+2026-12-27T17:36:40.1872177Z     0xfffffff00ac0f7f4: mov w8, #0x3200000
+2026-12-27T17:36:40.1872747Z     0xfffffff00ac0f7f8: adrp x9, #0xfffffff00b739000
+2026-12-27T17:36:40.1873300Z     0xfffffff00ac0f7fc: str x8, [x9, #0x560]
+2026-12-27T17:36:40.1873827Z     0xfffffff00ac0f800: mov w8, #0x50
+2026-12-27T17:36:40.1874383Z     0xfffffff00ac0f804: adrp x9, #0xfffffff00b739000
+2026-12-27T17:36:40.1874920Z     0xfffffff00ac0f808: str w8, [x9, #0x568]
+2026-12-27T17:36:40.1875473Z     0xfffffff00ac0f80c: bl #0xfffffff00ac1f084
+2026-12-27T17:36:40.1876053Z     0xfffffff00ac0f810: adrp x19, #0xfffffff007e8a000
+2026-12-27T17:36:40.1876761Z     0xfffffff00ac0f814: ldr x8, [x19, #0xc30]
+2026-12-27T17:36:40.1877384Z     0xfffffff00ac0f818: adrp x1, #0xfffffff007056000
+2026-12-27T17:36:40.1877934Z     0xfffffff00ac0f81c: add x1, x1, #0xd37
+2026-12-27T17:36:40.1878499Z     0xfffffff00ac0f820: adrp x2, #0xfffffff00b739000
+2026-12-27T17:36:40.1879040Z     0xfffffff00ac0f824: add x2, x2, #0x580
+2026-12-27T17:36:40.1879606Z     0xfffffff00ac0f828: add x0, x8, #0x6c
+2026-12-27T17:36:40.1880147Z     0xfffffff00ac0f82c: mov w3, #4
+2026-12-27T17:36:40.1880836Z     0xfffffff00ac0f830: mov w4, #0
+2026-12-27T17:36:40.1881338Z     0xfffffff00ac0f834: bl #0xfffffff00b3cf4e4
+2026-12-27T17:36:40.1881982Z     0xfffffff00ac0f838: cbnz w0, #0xfffffff00ac0f848
+2026-12-27T17:36:40.1882563Z     0xfffffff00ac0f83c: mov w8, #0x96
+2026-12-27T17:36:40.1883064Z     0xfffffff00ac0f840: adrp x9, #0xfffffff00b739000
+2026-12-27T17:36:40.1883652Z     0xfffffff00ac0f844: str w8, [x9, #0x580]
+2026-12-27T17:36:40.1884188Z     0xfffffff00ac0f848: ldr x8, [x19, #0xc30]
+2026-12-27T17:36:40.1884747Z     0xfffffff00ac0f84c: adrp x1, #0xfffffff007056000
+2026-12-27T17:36:40.1885333Z     0xfffffff00ac0f850: add x1, x1, #0xd51
+2026-12-27T17:36:40.1885873Z     0xfffffff00ac0f854: adrp x2, #0xfffffff00b739000
+2026-12-27T17:36:40.1886553Z     0xfffffff00ac0f858: add x2, x2, #0x584
+2026-12-27T17:36:40.1887111Z     0xfffffff00ac0f85c: add x0, x8, #0x6c
+2026-12-27T17:36:40.1887610Z     0xfffffff00ac0f860: mov w3, #4
+2026-12-27T17:36:40.1888154Z     0xfffffff00ac0f864: mov w4, #0
+2026-12-27T17:36:40.1888687Z     0xfffffff00ac0f868: bl #0xfffffff00b3cf4e4
+2026-12-27T17:36:40.1889280Z     0xfffffff00ac0f86c: cbnz w0, #0xfffffff00ac0f87c
+2026-12-27T17:36:40.1889863Z === func 0xfffffff00ac1a170 ===
+2026-12-27T17:36:40.1890395Z     0xfffffff00ac1a170: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.1890969Z     0xfffffff00ac1a174: add x29, sp, #0x30
+2026-12-27T17:36:40.1891674Z     0xfffffff00ac1a178: adrp x19, #0xfffffff00b747000
+2026-12-27T17:36:40.1892258Z     0xfffffff00ac1a17c: ldr x9, [x19, #0xf40]
+2026-12-27T17:36:40.1892820Z     0xfffffff00ac1a180: cbz x9, #0xfffffff00ac1a220
+2026-12-27T17:36:40.1893392Z     0xfffffff00ac1a184: adrp x20, #0xfffffff007e11000
+2026-12-27T17:36:40.1894080Z     0xfffffff00ac1a188: ldr w1, [x20, #0x680]
+2026-12-27T17:36:40.1894646Z     0xfffffff00ac1a18c: str xzr, [sp, #8]
+2026-12-27T17:36:40.1895142Z     0xfffffff00ac1a190: mov x21, x8
+2026-12-27T17:36:40.1895668Z     0xfffffff00ac1a194: ldr x0, [x8, #0x320]
+2026-12-27T17:36:40.1897083Z     0xfffffff00ac1a198: add x3, sp, #8
+2026-12-27T17:36:40.1897632Z     0xfffffff00ac1a19c: mov w2, #1
+2026-12-27T17:36:40.1898189Z     0xfffffff00ac1a1a0: bl #0xfffffff00abd2658
+2026-12-27T17:36:40.1898704Z     0xfffffff00ac1a1a4: mov w0, #0
+2026-12-27T17:36:40.1899198Z     0xfffffff00ac1a1a8: ldr x10, [x21, #0x320]
+2026-12-27T17:36:40.1899832Z     0xfffffff00ac1a1ac: cbz x10, #0xfffffff00ac1a220
+2026-12-27T17:36:40.1900573Z     0xfffffff00ac1a1b0: ldr w11, [x20, #0x680]
+2026-12-27T17:36:40.1901213Z     0xfffffff00ac1a1b4: cbz w11, #0xfffffff00ac1a220
+2026-12-27T17:36:40.1901770Z     0xfffffff00ac1a1b8: mov x8, x21
+2026-12-27T17:36:40.1902275Z     0xfffffff00ac1a1bc: ldr x9, [sp, #8]
+2026-12-27T17:36:40.1902823Z     0xfffffff00ac1a1c0: tst w11, #0x60000000
+2026-12-27T17:36:40.1903370Z     0xfffffff00ac1a1c4: b.eq #0xfffffff00ac1a1dc
+2026-12-27T17:36:40.1903958Z     0xfffffff00ac1a1c8: add x10, x10, w11, uxth
+2026-12-27T17:36:40.1904492Z     0xfffffff00ac1a1cc: ldr x10, [x10, #0x18]
+2026-12-27T17:36:40.1905071Z     0xfffffff00ac1a1d0: b #0xfffffff00ac1a1e0
+2026-12-27T17:36:40.1905646Z     0xfffffff00ac1a1d4: mov w0, #1
+2026-12-27T17:36:40.1906113Z     0xfffffff00ac1a1d8: ret 
+2026-12-27T17:36:40.1906844Z === func 0xfffffff00ac1ed1c ===
+2026-12-27T17:36:40.1907370Z     0xfffffff00ac1ed1c: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.1907940Z     0xfffffff00ac1ed20: add x29, sp, #0x10
+2026-12-27T17:36:40.1908485Z     0xfffffff00ac1ed24: ldr x19, [x0, #0x4a8]
+2026-12-27T17:36:40.1909034Z     0xfffffff00ac1ed28: bl #0xfffffff00ac4b408
+2026-12-27T17:36:40.1909607Z     0xfffffff00ac1ed2c: adrp x8, #0xfffffff00b791000
+2026-12-27T17:36:40.1910223Z     0xfffffff00ac1ed30: ldr x16, [x8, #0x4a8]
+2026-12-27T17:36:40.1910775Z     0xfffffff00ac1ed34: cbz x16, #0xfffffff00ac1ed48
+2026-12-27T17:36:40.1911400Z     0xfffffff00ac1ed38: adrp x17, #0xfffffff00b791000
+2026-12-27T17:36:40.1911994Z     0xfffffff00ac1ed3c: add x17, x17, #0x4a8
+2026-12-27T17:36:40.1912517Z     0xfffffff00ac1ed40: movk x17, #0x706f, lsl #48
+2026-12-27T17:36:40.1913152Z     0xfffffff00ac1ed44: autda x16, x17
+2026-12-27T17:36:40.1913718Z     0xfffffff00ac1ed48: lsr x8, x19, #0x21
+2026-12-27T17:36:40.1914265Z     0xfffffff00ac1ed4c: ubfx x9, x19, #0x30, #4
+2026-12-27T17:36:40.1914832Z     0xfffffff00ac1ed50: sub w9, w9, #1
+2026-12-27T17:36:40.1915408Z     0xfffffff00ac1ed54: ubfiz x10, x9, #3, #0x20
+2026-12-27T17:36:40.1915993Z     0xfffffff00ac1ed58: mov x11, #0x404040404040404
+2026-12-27T17:36:40.1916657Z     0xfffffff00ac1ed5c: movk x11, #0x204, lsl #16
+2026-12-27T17:36:40.1917282Z     0xfffffff00ac1ed60: movk x11, #0x406, lsl #32
+2026-12-27T17:36:40.1917813Z     0xfffffff00ac1ed64: lsr x11, x11, x10
+2026-12-27T17:36:40.1918414Z     0xfffffff00ac1ed68: cmp w9, #8
+2026-12-27T17:36:40.1918963Z     0xfffffff00ac1ed6c: csel w9, w11, wzr, lo
+2026-12-27T17:36:40.1919518Z     0xfffffff00ac1ed70: mov x11, #0x505
+2026-12-27T17:36:40.1920159Z     0xfffffff00ac1ed74: movk x11, #0x505, lsl #16
+2026-12-27T17:36:40.1920711Z     0xfffffff00ac1ed78: movk x11, #0x506, lsl #32
+2026-12-27T17:36:40.1921269Z     0xfffffff00ac1ed7c: movk x11, #0x505, lsl #48
+2026-12-27T17:36:40.1921861Z     0xfffffff00ac1ed80: lsr x10, x11, x10
+2026-12-27T17:36:40.1922374Z     0xfffffff00ac1ed84: mov w11, #5
+2026-12-27T17:36:40.1922922Z     0xfffffff00ac1ed88: csel w10, w10, w11, lo
+2026-12-27T17:36:40.1924078Z     0xfffffff00ac1ed8c: cmp x0, x16
+2026-12-27T17:36:40.1924633Z     0xfffffff00ac1ed90: csel w9, w10, w9, eq
+2026-12-27T17:36:40.1925197Z     0xfffffff00ac1ed94: ands w10, w9, #7
+2026-12-27T17:36:40.1925815Z     0xfffffff00ac1ed98: ands w11, w8, #7
+2026-12-27T17:36:40.1926473Z     0xfffffff00ac1ed9c: cmp w11, w10
+2026-12-27T17:36:40.1927004Z     0xfffffff00ac1eda0: csel w10, w11, w10, lo
+2026-12-27T17:36:40.1927516Z     0xfffffff00ac1eda4: tst w9, #7
+2026-12-27T17:36:40.1928079Z     0xfffffff00ac1eda8: csel w10, w11, w10, eq
+2026-12-27T17:36:40.1928637Z     0xfffffff00ac1edac: tst w8, #7
+2026-12-27T17:36:40.1929141Z     0xfffffff00ac1edb0: csel w8, w9, w10, eq
+2026-12-27T17:36:40.1929826Z     0xfffffff00ac1edb4: and w0, w8, #7
+2026-12-27T17:36:40.1930329Z     0xfffffff00ac1edb8: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.1930936Z === func 0xfffffff00ac20964 ===
+2026-12-27T17:36:40.1931622Z     0xfffffff00ac20964: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.1932407Z     0xfffffff00ac20968: add x29, sp, #0x40
+2026-12-27T17:36:40.1933335Z     0xfffffff00ac2096c: mov x20, x1
+2026-12-27T17:36:40.1934036Z     0xfffffff00ac20970: mov x21, x0
+2026-12-27T17:36:40.1934803Z     0xfffffff00ac20974: adrp x22, #0xfffffff007de5000
+2026-12-27T17:36:40.1935575Z     0xfffffff00ac20978: ldr x8, [x22, #0x588]
+2026-12-27T17:36:40.1936499Z     0xfffffff00ac2097c: ldp x0, x1, [x8]
+2026-12-27T17:36:40.1937182Z     0xfffffff00ac20980: mov w2, #0
+2026-12-27T17:36:40.1937958Z     0xfffffff00ac20984: bl #0xfffffff00ac43174
+2026-12-27T17:36:40.1938505Z     0xfffffff00ac20988: cbz x0, #0xfffffff00ac209ec
+2026-12-27T17:36:40.1938964Z     0xfffffff00ac2098c: mov x19, x0
+2026-12-27T17:36:40.1939620Z     0xfffffff00ac20990: str xzr, [sp, #8]
+2026-12-27T17:36:40.1940094Z     0xfffffff00ac20994: mov w23, #1
+2026-12-27T17:36:40.1940521Z     0xfffffff00ac20998: add x4, sp, #8
+2026-12-27T17:36:40.1941001Z     0xfffffff00ac2099c: mov x0, x21
+2026-12-27T17:36:40.1941429Z     0xfffffff00ac209a0: mov w1, #1
+2026-12-27T17:36:40.1941873Z     0xfffffff00ac209a4: mov w2, #8
+2026-12-27T17:36:40.1942638Z     0xfffffff00ac209a8: mov w3, #0
+2026-12-27T17:36:40.1943092Z     0xfffffff00ac209ac: bl #0xfffffff00abccbe4
+2026-12-27T17:36:40.1943591Z     0xfffffff00ac209b0: ldr x8, [sp, #8]
+2026-12-27T17:36:40.1944056Z     0xfffffff00ac209b4: cbz x8, #0xfffffff00ac209f4
+2026-12-27T17:36:40.1944587Z     0xfffffff00ac209b8: strb w23, [x0, #0x37e]
+2026-12-27T17:36:40.1945037Z     0xfffffff00ac209bc: add x8, x0, #0x10
+2026-12-27T17:36:40.1945459Z     0xfffffff00ac209c0: mov w9, #-1
+2026-12-27T17:36:40.1945963Z     0xfffffff00ac209c4: ldaddl w9, w9, [x8]
+2026-12-27T17:36:40.1946605Z     0xfffffff00ac209c8: cbz w9, #0xfffffff00ac20a3c
+2026-12-27T17:36:40.1947365Z     0xfffffff00ac209cc: subs w1, w9, #1
+2026-12-27T17:36:40.1947822Z     0xfffffff00ac209d0: b.eq #0xfffffff00ac20a44
+2026-12-27T17:36:40.1948299Z     0xfffffff00ac209d4: bl #0xfffffff00ac11dcc
+2026-12-27T17:36:40.1948874Z     0xfffffff00ac209d8: mov w0, #0
+2026-12-27T17:36:40.1949324Z     0xfffffff00ac209dc: ldr x8, [sp, #8]
+2026-12-27T17:36:40.1949883Z     0xfffffff00ac209e0: str x8, [x19]
+2026-12-27T17:36:40.1950356Z     0xfffffff00ac209e4: str x19, [x20]
+2026-12-27T17:36:40.1950824Z     0xfffffff00ac209e8: b #0xfffffff00ac20a24
+2026-12-27T17:36:40.1951365Z     0xfffffff00ac209ec: mov w0, #6
+2026-12-27T17:36:40.1951866Z     0xfffffff00ac209f0: b #0xfffffff00ac20a24
+2026-12-27T17:36:40.1952351Z     0xfffffff00ac209f4: ldr x8, [x22, #0x588]
+2026-12-27T17:36:40.1952815Z     0xfffffff00ac209f8: ldp x20, x21, [x8]
+2026-12-27T17:36:40.1953298Z     0xfffffff00ac209fc: ldrh w22, [x20, #0x34]
+2026-12-27T17:36:40.1953797Z     0xfffffff00ac20a00: mov x0, x19
+2026-12-27T17:36:40.1954267Z === func 0xfffffff00ac2cc08 ===
+2026-12-27T17:36:40.1954764Z     0xfffffff00ac2cc08: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.1955339Z     0xfffffff00ac2cc0c: add x29, sp, #0x40
+2026-12-27T17:36:40.1955812Z     0xfffffff00ac2cc10: mov x20, x0
+2026-12-27T17:36:40.1956601Z     0xfffffff00ac2cc14: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.1957142Z     0xfffffff00ac2cc18: ldr x8, [x8, #0xd28]
+2026-12-27T17:36:40.1957629Z     0xfffffff00ac2cc1c: ldp x0, x1, [x8]
+2026-12-27T17:36:40.1958150Z     0xfffffff00ac2cc20: mov w2, #0x8004
+2026-12-27T17:36:40.1958652Z     0xfffffff00ac2cc24: bl #0xfffffff00ac43174
+2026-12-27T17:36:40.1959150Z     0xfffffff00ac2cc28: mov x19, x0
+2026-12-27T17:36:40.1959622Z     0xfffffff00ac2cc2c: str w20, [x0, #0x2c]
+2026-12-27T17:36:40.1960146Z     0xfffffff00ac2cc30: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.1960731Z     0xfffffff00ac2cc34: ldr w8, [x8, #0xd20]
+2026-12-27T17:36:40.1961231Z     0xfffffff00ac2cc38: add x0, x0, #0x50
+2026-12-27T17:36:40.1961703Z     0xfffffff00ac2cc3c: add x2, x19, x8
+2026-12-27T17:36:40.1962189Z     0xfffffff00ac2cc40: mov x1, x19
+2026-12-27T17:36:40.1962673Z     0xfffffff00ac2cc44: bl #0xfffffff00abf2bfc
+2026-12-27T17:36:40.1963595Z     0xfffffff00ac2cc48: mov x8, #0
+2026-12-27T17:36:40.1964072Z     0xfffffff00ac2cc4c: mrs x20, tpidr_el1
+2026-12-27T17:36:40.1964524Z     0xfffffff00ac2cc50: ldr w9, [x20, #0x4f0]
+2026-12-27T17:36:40.1965303Z     0xfffffff00ac2cc54: adrp x21, #0xfffffff00b812000
+2026-12-27T17:36:40.1965899Z     0xfffffff00ac2cc58: add x21, x21, #0xd38
+2026-12-27T17:36:40.1966621Z     0xfffffff00ac2cc5c: casa x8, x9, [x21]
+2026-12-27T17:36:40.1967229Z     0xfffffff00ac2cc60: cmp x8, #0
+2026-12-27T17:36:40.1967879Z     0xfffffff00ac2cc64: b.ne #0xfffffff00ac2cd44
+2026-12-27T17:36:40.1968694Z     0xfffffff00ac2cc68: adrp x8, #0xfffffff00b812000
+2026-12-27T17:36:40.1969409Z     0xfffffff00ac2cc6c: ldr x9, [x8, #0xd78]
+2026-12-27T17:36:40.1970004Z     0xfffffff00ac2cc70: add x10, x9, #1
+2026-12-27T17:36:40.1970675Z     0xfffffff00ac2cc74: str x10, [x8, #0xd78]
+2026-12-27T17:36:40.1971320Z     0xfffffff00ac2cc78: str x9, [x19]
+2026-12-27T17:36:40.1972029Z     0xfffffff00ac2cc7c: str wzr, [x19, #0x30]
+2026-12-27T17:36:40.1972711Z     0xfffffff00ac2cc80: mov w8, #1
+2026-12-27T17:36:40.1973344Z     0xfffffff00ac2cc84: str w8, [x19, #0x28]
+2026-12-27T17:36:40.1974059Z     0xfffffff00ac2cc88: adrp x8, #0xfffffff00b812000
+2026-12-27T17:36:40.1974615Z     0xfffffff00ac2cc8c: ldr w9, [x8, #0xdd0]
+2026-12-27T17:36:40.1975162Z     0xfffffff00ac2cc90: add w9, w9, #1
+2026-12-27T17:36:40.1975821Z     0xfffffff00ac2cc94: str w9, [x8, #0xdd0]
+2026-12-27T17:36:40.1976748Z     0xfffffff00ac2cc98: adrp x8, #0xfffffff00b812000
+2026-12-27T17:36:40.1977471Z     0xfffffff00ac2cc9c: add x8, x8, #0xd58
+2026-12-27T17:36:40.1978034Z     0xfffffff00ac2cca0: ldr x9, [x8, #8]
+2026-12-27T17:36:40.1978589Z     0xfffffff00ac2cca4: ldr x10, [x9]
+2026-12-27T17:36:40.1979075Z === func 0xfffffff00ac2da60 ===
+2026-12-27T17:36:40.1979572Z     0xfffffff00ac2da60: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.1980407Z     0xfffffff00ac2da64: add x29, sp, #0x40
+2026-12-27T17:36:40.1980951Z     0xfffffff00ac2da68: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.1981534Z     0xfffffff00ac2da6c: ldr w8, [x8, #0x67c]
+2026-12-27T17:36:40.1982107Z     0xfffffff00ac2da70: cbz w8, #0xfffffff00ac2daf0
+2026-12-27T17:36:40.1982669Z     0xfffffff00ac2da74: mrs x8, tpidr_el1
+2026-12-27T17:36:40.1983299Z     0xfffffff00ac2da78: mrs x9, daif
+2026-12-27T17:36:40.1983835Z     0xfffffff00ac2da7c: tbz w9, #9, #0xfffffff00ac2db04
+2026-12-27T17:36:40.1984415Z     0xfffffff00ac2da80: and x9, x9, #0x1c0
+2026-12-27T17:36:40.1984928Z     0xfffffff00ac2da84: cmp x9, #0x1c0
+2026-12-27T17:36:40.1985434Z     0xfffffff00ac2da88: b.eq #0xfffffff00ac2da90
+2026-12-27T17:36:40.1986092Z     0xfffffff00ac2da8c: msr daifset, #7
+2026-12-27T17:36:40.1986771Z     0xfffffff00ac2da90: cmp x9, #0x1c0
+2026-12-27T17:36:40.1987257Z     0xfffffff00ac2da94: cset w19, ne
+2026-12-27T17:36:40.1987821Z     0xfffffff00ac2da98: add x20, x0, #0xa8
+2026-12-27T17:36:40.1988442Z     0xfffffff00ac2da9c: ldr w9, [x8, #0x1c0]
+2026-12-27T17:36:40.1989002Z     0xfffffff00ac2daa0: add w9, w9, #1
+2026-12-27T17:36:40.1989510Z     0xfffffff00ac2daa4: str w9, [x8, #0x1c0]
+2026-12-27T17:36:40.1990002Z     0xfffffff00ac2daa8: ldxr x9, [x20]
+2026-12-27T17:36:40.1990610Z     0xfffffff00ac2daac: cbnz x9, #0xfffffff00ac2db2c
+2026-12-27T17:36:40.1991191Z     0xfffffff00ac2dab0: casa x9, x8, [x20]
+2026-12-27T17:36:40.1991758Z     0xfffffff00ac2dab4: cmp x9, #0
+2026-12-27T17:36:40.1992303Z     0xfffffff00ac2dab8: b.ne #0xfffffff00ac2db30
+2026-12-27T17:36:40.1992864Z     0xfffffff00ac2dabc: str x1, [x0, #0x548]
+2026-12-27T17:36:40.1993469Z     0xfffffff00ac2dac0: cmp x1, #0
+2026-12-27T17:36:40.1993984Z     0xfffffff00ac2dac4: cset w1, ne
+2026-12-27T17:36:40.1994502Z     0xfffffff00ac2dac8: bl #0xfffffff00ac2db58
+2026-12-27T17:36:40.1995051Z     0xfffffff00ac2dacc: mov x0, x20
+2026-12-27T17:36:40.1995557Z     0xfffffff00ac2dad0: bl #0xfffffff00abdb180
+2026-12-27T17:36:40.1996107Z     0xfffffff00ac2dad4: mov x0, x19
+2026-12-27T17:36:40.1996936Z     0xfffffff00ac2dad8: ldp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.1997640Z     0xfffffff00ac2dadc: ldp x20, x19, [sp, #0x30]
+2026-12-27T17:36:40.1998441Z     0xfffffff00ac2dae0: ldp x22, x21, [sp, #0x20]
+2026-12-27T17:36:40.1999161Z     0xfffffff00ac2dae4: add sp, sp, #0x50
+2026-12-27T17:36:40.2000033Z     0xfffffff00ac2dae8: autibsp 
+2026-12-27T17:36:40.2000678Z     0xfffffff00ac2daec: b #0xfffffff00ad44628
+2026-12-27T17:36:40.2001324Z     0xfffffff00ac2daf0: ldp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2002074Z     0xfffffff00ac2daf4: ldp x20, x19, [sp, #0x30]
+2026-12-27T17:36:40.2002772Z     0xfffffff00ac2daf8: ldp x22, x21, [sp, #0x20]
+2026-12-27T17:36:40.2003416Z     0xfffffff00ac2dafc: add sp, sp, #0x50
+2026-12-27T17:36:40.2003934Z === func 0xfffffff00ac2e090 ===
+2026-12-27T17:36:40.2004433Z     0xfffffff00ac2e090: stp x29, x30, [sp, #-0x10]!
+2026-12-27T17:36:40.2005037Z     0xfffffff00ac2e094: mov x29, sp
+2026-12-27T17:36:40.2005489Z     0xfffffff00ac2e098: bl #0xfffffff00b41ccc8
+2026-12-27T17:36:40.2006010Z     0xfffffff00ac2e09c: bti c
+2026-12-27T17:36:40.2006784Z     0xfffffff00ac2e0a0: adrp x8, #0xfffffff00b812000
+2026-12-27T17:36:40.2007342Z     0xfffffff00ac2e0a4: ldr x1, [x8, #0xd90]
+2026-12-27T17:36:40.2007878Z     0xfffffff00ac2e0a8: add x0, x1, #0x28
+2026-12-27T17:36:40.2008383Z     0xfffffff00ac2e0ac: mov w8, #1
+2026-12-27T17:36:40.2008848Z     0xfffffff00ac2e0b0: ldadd w8, w8, [x0]
+2026-12-27T17:36:40.2009435Z     0xfffffff00ac2e0b4: mov w9, #-0xfffffff
+2026-12-27T17:36:40.2009985Z     0xfffffff00ac2e0b8: add w8, w8, w9
+2026-12-27T17:36:40.2010492Z     0xfffffff00ac2e0bc: cmp w8, w9
+2026-12-27T17:36:40.2010996Z     0xfffffff00ac2e0c0: b.ls #0xfffffff00ac2e0cc
+2026-12-27T17:36:40.2011507Z     0xfffffff00ac2e0c4: mrs x0, tpidr_el1
+2026-12-27T17:36:40.2013002Z     0xfffffff00ac2e0c8: b #0xfffffff00ac2de84
+2026-12-27T17:36:40.2013500Z     0xfffffff00ac2e0cc: pacibsp 
+2026-12-27T17:36:40.2014016Z     0xfffffff00ac2e0d0: stp x29, x30, [sp, #-0x10]!
+2026-12-27T17:36:40.2014736Z     0xfffffff00ac2e0d4: mov x29, sp
+2026-12-27T17:36:40.2015238Z     0xfffffff00ac2e0d8: bl #0xfffffff00b41ccc8
+2026-12-27T17:36:40.2015851Z     0xfffffff00ac2e0dc: bti c
+2026-12-27T17:36:40.2016450Z     0xfffffff00ac2e0e0: mrs x0, tpidr_el1
+2026-12-27T17:36:40.2017008Z     0xfffffff00ac2e0e4: adrp x8, #0xfffffff00b812000
+2026-12-27T17:36:40.2017586Z     0xfffffff00ac2e0e8: ldr x1, [x8, #0xd80]
+2026-12-27T17:36:40.2018094Z     0xfffffff00ac2e0ec: add x8, x1, #0x28
+2026-12-27T17:36:40.2018628Z     0xfffffff00ac2e0f0: mov w9, #1
+2026-12-27T17:36:40.2019101Z     0xfffffff00ac2e0f4: ldadd w9, w9, [x8]
+2026-12-27T17:36:40.2019589Z     0xfffffff00ac2e0f8: mov w10, #-0xfffffff
+2026-12-27T17:36:40.2020179Z     0xfffffff00ac2e0fc: add w9, w9, w10
+2026-12-27T17:36:40.2020671Z     0xfffffff00ac2e100: cmp w9, w10
+2026-12-27T17:36:40.2021228Z     0xfffffff00ac2e104: b.ls #0xfffffff00ac2e10c
+2026-12-27T17:36:40.2021770Z     0xfffffff00ac2e108: b #0xfffffff00ac2de84
+2026-12-27T17:36:40.2022269Z     0xfffffff00ac2e10c: pacibsp 
+2026-12-27T17:36:40.2022812Z     0xfffffff00ac2e110: stp x29, x30, [sp, #-0x10]!
+2026-12-27T17:36:40.2023338Z     0xfffffff00ac2e114: mov x29, sp
+2026-12-27T17:36:40.2023860Z     0xfffffff00ac2e118: mov x0, x8
+2026-12-27T17:36:40.2024371Z     0xfffffff00ac2e11c: bl #0xfffffff00b41ccc8
+2026-12-27T17:36:40.2024900Z     0xfffffff00ac2e120: pacibsp 
+2026-12-27T17:36:40.2025443Z     0xfffffff00ac2e124: sub sp, sp, #0x180
+2026-12-27T17:36:40.2025980Z     0xfffffff00ac2e128: stp x28, x27, [sp, #0x120]
+2026-12-27T17:36:40.2026682Z     0xfffffff00ac2e12c: stp x26, x25, [sp, #0x130]
+2026-12-27T17:36:40.2027216Z === func 0xfffffff00ac38e38 ===
+2026-12-27T17:36:40.2027700Z     0xfffffff00ac38e38: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2028242Z     0xfffffff00ac38e3c: add x29, sp, #0x20
+2026-12-27T17:36:40.2028769Z     0xfffffff00ac38e40: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2029315Z     0xfffffff00ac38e44: ldr x0, [x8, #0xd78]
+2026-12-27T17:36:40.2029925Z     0xfffffff00ac38e48: adrp x1, #0xfffffff007de5000
+2026-12-27T17:36:40.2030440Z     0xfffffff00ac38e4c: add x1, x1, #0xd70
+2026-12-27T17:36:40.2030951Z     0xfffffff00ac38e50: mov w2, #0x30
+2026-12-27T17:36:40.2031443Z     0xfffffff00ac38e54: bl #0xfffffff00abc6dd0
+2026-12-27T17:36:40.2031974Z     0xfffffff00ac38e58: add x8, x0, #1
+2026-12-27T17:36:40.2032622Z     0xfffffff00ac38e5c: cmp x8, #1
+2026-12-27T17:36:40.2033113Z     0xfffffff00ac38e60: b.ls #0xfffffff00ac38e90
+2026-12-27T17:36:40.2033704Z     0xfffffff00ac38e64: mov x2, x0
+2026-12-27T17:36:40.2034245Z     0xfffffff00ac38e68: adrp x0, #0xfffffff00b730000
+2026-12-27T17:36:40.2034793Z     0xfffffff00ac38e6c: add x0, x0, #0x740
+2026-12-27T17:36:40.2035319Z     0xfffffff00ac38e70: mov w1, #0x9fe
+2026-12-27T17:36:40.2035813Z     0xfffffff00ac38e74: mov w3, #-0x7fffffff
+2026-12-27T17:36:40.2036433Z     0xfffffff00ac38e78: mov w4, #0
+2026-12-27T17:36:40.2036979Z     0xfffffff00ac38e7c: bl #0xfffffff00abc5278
+2026-12-27T17:36:40.2037544Z     0xfffffff00ac38e80: cbnz w0, #0xfffffff00ac38eac
+2026-12-27T17:36:40.2038135Z     0xfffffff00ac38e84: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2038654Z     0xfffffff00ac38e88: add sp, sp, #0x30
+2026-12-27T17:36:40.2039128Z     0xfffffff00ac38e8c: retab 
+2026-12-27T17:36:40.2039739Z     0xfffffff00ac38e90: adrp x8, #0xfffffff007058000
+2026-12-27T17:36:40.2040275Z     0xfffffff00ac38e94: add x8, x8, #0xf0c
+2026-12-27T17:36:40.2040776Z     0xfffffff00ac38e98: mov w9, #0x5f
+2026-12-27T17:36:40.2041331Z     0xfffffff00ac38e9c: stp x8, x9, [sp]
+2026-12-27T17:36:40.2041856Z     0xfffffff00ac38ea0: adrp x0, #0xfffffff007058000
+2026-12-27T17:36:40.2042440Z     0xfffffff00ac38ea4: add x0, x0, #0xed3
+2026-12-27T17:36:40.2042941Z     0xfffffff00ac38ea8: bl #0xfffffff00b4076bc
+2026-12-27T17:36:40.2043465Z     0xfffffff00ac38eac: mov w8, #0x6f
+2026-12-27T17:36:40.2043963Z     0xfffffff00ac38eb0: adrp x9, #0xfffffff007058000
+2026-12-27T17:36:40.2044526Z     0xfffffff00ac38eb4: add x9, x9, #0xf0c
+2026-12-27T17:36:40.2045223Z     0xfffffff00ac38eb8: stp x9, x8, [sp, #8]
+2026-12-27T17:36:40.2045719Z     0xfffffff00ac38ebc: str x0, [sp]
+2026-12-27T17:36:40.2046389Z     0xfffffff00ac38ec0: adrp x0, #0xfffffff007058000
+2026-12-27T17:36:40.2046921Z     0xfffffff00ac38ec4: add x0, x0, #0xf19
+2026-12-27T17:36:40.2047390Z     0xfffffff00ac38ec8: bl #0xfffffff00b4076bc
+2026-12-27T17:36:40.2047973Z     0xfffffff00ac38ecc: pacibsp 
+2026-12-27T17:36:40.2048475Z     0xfffffff00ac38ed0: stp x24, x23, [sp, #-0x40]!
+2026-12-27T17:36:40.2049059Z     0xfffffff00ac38ed4: stp x22, x21, [sp, #0x10]
+2026-12-27T17:36:40.2049646Z === func 0xfffffff00ac38edc ===
+2026-12-27T17:36:40.2050115Z     0xfffffff00ac38edc: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2050701Z     0xfffffff00ac38ee0: add x29, sp, #0x30
+2026-12-27T17:36:40.2051239Z     0xfffffff00ac38ee4: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2051768Z     0xfffffff00ac38ee8: ldr x8, [x8, #0xd78]
+2026-12-27T17:36:40.2052266Z     0xfffffff00ac38eec: cmp x0, x8
+2026-12-27T17:36:40.2052755Z     0xfffffff00ac38ef0: b.eq #0xfffffff00ac38efc
+2026-12-27T17:36:40.2053324Z     0xfffffff00ac38ef4: mov w0, #5
+2026-12-27T17:36:40.2053844Z     0xfffffff00ac38ef8: b #0xfffffff00ac38f78
+2026-12-27T17:36:40.2054341Z     0xfffffff00ac38efc: mov x23, x4
+2026-12-27T17:36:40.2054814Z     0xfffffff00ac38f00: mov x22, x3
+2026-12-27T17:36:40.2055281Z     0xfffffff00ac38f04: mov x20, x2
+2026-12-27T17:36:40.2055775Z     0xfffffff00ac38f08: mov x21, x1
+2026-12-27T17:36:40.2056338Z     0xfffffff00ac38f0c: mov x0, x1
+2026-12-27T17:36:40.2056759Z     0xfffffff00ac38f10: bl #0xfffffff00abcc750
+2026-12-27T17:36:40.2057194Z     0xfffffff00ac38f14: cbz x0, #0xfffffff00ac38f74
+2026-12-27T17:36:40.2057557Z     0xfffffff00ac38f18: mov x19, x0
+2026-12-27T17:36:40.2057951Z     0xfffffff00ac38f1c: ldp x2, x3, [x23]
+2026-12-27T17:36:40.2058277Z     0xfffffff00ac38f20: mov x1, x22
+2026-12-27T17:36:40.2058591Z     0xfffffff00ac38f24: bl #0xfffffff00b1991c8
+2026-12-27T17:36:40.2058984Z     0xfffffff00ac38f28: cbnz w0, #0xfffffff00ac38f40
+2026-12-27T17:36:40.2059359Z     0xfffffff00ac38f2c: mov x0, x21
+2026-12-27T17:36:40.2059691Z     0xfffffff00ac38f30: bl #0xfffffff00ab725cc
+2026-12-27T17:36:40.2060034Z     0xfffffff00ac38f34: mov x0, x20
+2026-12-27T17:36:40.2060360Z     0xfffffff00ac38f38: bl #0xfffffff00ab725cc
+2026-12-27T17:36:40.2060704Z     0xfffffff00ac38f3c: mov w0, #0
+2026-12-27T17:36:40.2061202Z     0xfffffff00ac38f40: add x8, x19, #0x220
+2026-12-27T17:36:40.2061538Z     0xfffffff00ac38f44: mov w9, #-1
+2026-12-27T17:36:40.2061873Z     0xfffffff00ac38f48: ldaddl w9, w9, [x8]
+2026-12-27T17:36:40.2062231Z     0xfffffff00ac38f4c: cbz w9, #0xfffffff00ac38f8c
+2026-12-27T17:36:40.2062593Z     0xfffffff00ac38f50: cmp w9, #1
+2026-12-27T17:36:40.2062954Z     0xfffffff00ac38f54: b.ne #0xfffffff00ac38f78
+2026-12-27T17:36:40.2063291Z     0xfffffff00ac38f58: add x8, x19, #0x220
+2026-12-27T17:36:40.2063654Z     0xfffffff00ac38f5c: ldapr wzr, [x8]
+2026-12-27T17:36:40.2063982Z     0xfffffff00ac38f60: mov x20, x0
+2026-12-27T17:36:40.2064347Z     0xfffffff00ac38f64: mov x0, x19
+2026-12-27T17:36:40.2064690Z     0xfffffff00ac38f68: bl #0xfffffff00ac20ff8
+2026-12-27T17:36:40.2065009Z     0xfffffff00ac38f6c: mov x0, x20
+2026-12-27T17:36:40.2065366Z     0xfffffff00ac38f70: b #0xfffffff00ac38f78
+2026-12-27T17:36:40.2065708Z     0xfffffff00ac38f74: mov w0, #4
+2026-12-27T17:36:40.2066043Z     0xfffffff00ac38f78: ldp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2066597Z === func 0xfffffff00ac38fa4 ===
+2026-12-27T17:36:40.2066937Z     0xfffffff00ac38fa4: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2067301Z     0xfffffff00ac38fa8: add x29, sp, #0x30
+2026-12-27T17:36:40.2067692Z     0xfffffff00ac38fac: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2068049Z     0xfffffff00ac38fb0: ldr x8, [x8, #0xd78]
+2026-12-27T17:36:40.2068410Z     0xfffffff00ac38fb4: cmp x0, x8
+2026-12-27T17:36:40.2068748Z     0xfffffff00ac38fb8: b.eq #0xfffffff00ac38fc4
+2026-12-27T17:36:40.2069102Z     0xfffffff00ac38fbc: mov w0, #5
+2026-12-27T17:36:40.2069430Z     0xfffffff00ac38fc0: b #0xfffffff00ac39044
+2026-12-27T17:36:40.2069824Z     0xfffffff00ac38fc4: mov x24, x3
+2026-12-27T17:36:40.2070187Z     0xfffffff00ac38fc8: mov x20, x2
+2026-12-27T17:36:40.2070516Z     0xfffffff00ac38fcc: ldpsw x22, x23, [x4]
+2026-12-27T17:36:40.2070911Z     0xfffffff00ac38fd0: mov x21, x1
+2026-12-27T17:36:40.2071221Z     0xfffffff00ac38fd4: mov x0, x1
+2026-12-27T17:36:40.2071533Z     0xfffffff00ac38fd8: bl #0xfffffff00abcc750
+2026-12-27T17:36:40.2071956Z     0xfffffff00ac38fdc: cbz x0, #0xfffffff00ac39040
+2026-12-27T17:36:40.2072305Z     0xfffffff00ac38fe0: mov x19, x0
+2026-12-27T17:36:40.2072616Z     0xfffffff00ac38fe4: mov x1, x24
+2026-12-27T17:36:40.2072937Z     0xfffffff00ac38fe8: mov x2, x22
+2026-12-27T17:36:40.2073254Z     0xfffffff00ac38fec: mov x3, x23
+2026-12-27T17:36:40.2073622Z     0xfffffff00ac38ff0: bl #0xfffffff00b1991c8
+2026-12-27T17:36:40.2074027Z     0xfffffff00ac38ff4: cbnz w0, #0xfffffff00ac3900c
+2026-12-27T17:36:40.2074377Z     0xfffffff00ac38ff8: mov x0, x21
+2026-12-27T17:36:40.2074722Z     0xfffffff00ac38ffc: bl #0xfffffff00ab725cc
+2026-12-27T17:36:40.2075054Z     0xfffffff00ac39000: mov x0, x20
+2026-12-27T17:36:40.2075415Z     0xfffffff00ac39004: bl #0xfffffff00ab725cc
+2026-12-27T17:36:40.2075743Z     0xfffffff00ac39008: mov w0, #0
+2026-12-27T17:36:40.2076046Z     0xfffffff00ac3900c: add x8, x19, #0x220
+2026-12-27T17:36:40.2076531Z     0xfffffff00ac39010: mov w9, #-1
+2026-12-27T17:36:40.2076862Z     0xfffffff00ac39014: ldaddl w9, w9, [x8]
+2026-12-27T17:36:40.2077293Z     0xfffffff00ac39018: cbz w9, #0xfffffff00ac39058
+2026-12-27T17:36:40.2077635Z     0xfffffff00ac3901c: cmp w9, #1
+2026-12-27T17:36:40.2077950Z     0xfffffff00ac39020: b.ne #0xfffffff00ac39044
+2026-12-27T17:36:40.2078328Z     0xfffffff00ac39024: add x8, x19, #0x220
+2026-12-27T17:36:40.2078660Z     0xfffffff00ac39028: ldapr wzr, [x8]
+2026-12-27T17:36:40.2079011Z     0xfffffff00ac3902c: mov x20, x0
+2026-12-27T17:36:40.2079340Z     0xfffffff00ac39030: mov x0, x19
+2026-12-27T17:36:40.2079667Z     0xfffffff00ac39034: bl #0xfffffff00ac20ff8
+2026-12-27T17:36:40.2080021Z     0xfffffff00ac39038: mov x0, x20
+2026-12-27T17:36:40.2080403Z     0xfffffff00ac3903c: b #0xfffffff00ac39044
+2026-12-27T17:36:40.2080743Z     0xfffffff00ac39040: mov w0, #4
+2026-12-27T17:36:40.2081070Z === func 0xfffffff00ac3b9d4 ===
+2026-12-27T17:36:40.2081407Z     0xfffffff00ac3b9d4: stp x29, x30, [sp, #0x60]
+2026-12-27T17:36:40.2081851Z     0xfffffff00ac3b9d8: add x29, sp, #0x60
+2026-12-27T17:36:40.2082202Z     0xfffffff00ac3b9dc: mov x19, x1
+2026-12-27T17:36:40.2082532Z     0xfffffff00ac3b9e0: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2082924Z     0xfffffff00ac3b9e4: ldr w21, [x8, #0xd80]
+2026-12-27T17:36:40.2083271Z     0xfffffff00ac3b9e8: add x9, x0, #4
+2026-12-27T17:36:40.2083653Z     0xfffffff00ac3b9ec: mov w8, #0x100
+2026-12-27T17:36:40.2084007Z     0xfffffff00ac3b9f0: str x9, [sp, #8]
+2026-12-27T17:36:40.2084322Z     0xfffffff00ac3b9f4: ldclr w8, w8, [x9]
+2026-12-27T17:36:40.2086842Z     0xfffffff00ac3b9f8: add x26, x0, #0x10
+2026-12-27T17:36:40.2087202Z     0xfffffff00ac3b9fc: add x25, x0, #0x18
+2026-12-27T17:36:40.2087543Z     0xfffffff00ac3ba00: ldr x28, [x26]
+2026-12-27T17:36:40.2087907Z     0xfffffff00ac3ba04: mov x27, x26
+2026-12-27T17:36:40.2088272Z     0xfffffff00ac3ba08: cbnz x28, #0xfffffff00ac3ba18
+2026-12-27T17:36:40.2088651Z     0xfffffff00ac3ba0c: ldr x28, [x25]
+2026-12-27T17:36:40.2089012Z     0xfffffff00ac3ba10: mov x27, x25
+2026-12-27T17:36:40.2089371Z     0xfffffff00ac3ba14: cbz x28, #0xfffffff00ac3bbd0
+2026-12-27T17:36:40.2089786Z     0xfffffff00ac3ba18: cbz w21, #0xfffffff00ac3ba90
+2026-12-27T17:36:40.2090147Z     0xfffffff00ac3ba1c: sub x22, x28, #0x18
+2026-12-27T17:36:40.2090510Z     0xfffffff00ac3ba20: ldr x24, [x28, #0x10]
+2026-12-27T17:36:40.2090855Z     0xfffffff00ac3ba24: add x0, x24, #4
+2026-12-27T17:36:40.2091173Z     0xfffffff00ac3ba28: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2091571Z     0xfffffff00ac3ba2c: ldr w8, [x20, #0x1c0]
+2026-12-27T17:36:40.2091917Z     0xfffffff00ac3ba30: add w8, w8, #1
+2026-12-27T17:36:40.2092381Z     0xfffffff00ac3ba34: str w8, [x20, #0x1c0]
+2026-12-27T17:36:40.2092725Z     0xfffffff00ac3ba38: mov w8, #0x1000000
+2026-12-27T17:36:40.2093047Z     0xfffffff00ac3ba3c: ldadda w8, w8, [x0]
+2026-12-27T17:36:40.2093450Z     0xfffffff00ac3ba40: lsr w9, w8, #0x10
+2026-12-27T17:36:40.2093789Z     0xfffffff00ac3ba44: lsr w23, w8, #0x18
+2026-12-27T17:36:40.2094132Z     0xfffffff00ac3ba48: cmp w23, w9, uxtb
+2026-12-27T17:36:40.2094508Z     0xfffffff00ac3ba4c: b.ne #0xfffffff00ac3bb40
+2026-12-27T17:36:40.2094860Z     0xfffffff00ac3ba50: mov x8, x22
+2026-12-27T17:36:40.2095240Z     0xfffffff00ac3ba54: ldp x9, x10, [x8, #0x18]!
+2026-12-27T17:36:40.2095625Z     0xfffffff00ac3ba58: ldr x11, [x10]
+2026-12-27T17:36:40.2095956Z     0xfffffff00ac3ba5c: cmp x11, x8
+2026-12-27T17:36:40.2096463Z     0xfffffff00ac3ba60: b.ne #0xfffffff00ac3bbf0
+2026-12-27T17:36:40.2096835Z     0xfffffff00ac3ba64: ldr x11, [x9, #8]
+2026-12-27T17:36:40.2097217Z     0xfffffff00ac3ba68: cmp x11, x8
+2026-12-27T17:36:40.2097558Z     0xfffffff00ac3ba6c: b.ne #0xfffffff00ac3bbf0
+2026-12-27T17:36:40.2097905Z     0xfffffff00ac3ba70: cmp x8, x9
+2026-12-27T17:36:40.2098255Z === func 0xfffffff00ac40b6c ===
+2026-12-27T17:36:40.2098594Z     0xfffffff00ac40b6c: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2099030Z     0xfffffff00ac40b70: add x29, sp, #0x40
+2026-12-27T17:36:40.2099392Z     0xfffffff00ac40b74: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2099751Z     0xfffffff00ac40b78: ldr x8, [x8, #0xe90]
+2026-12-27T17:36:40.2100132Z     0xfffffff00ac40b7c: lsr x9, x0, #0xa
+2026-12-27T17:36:40.2100483Z     0xfffffff00ac40b80: and x9, x9, #0xffffffff0
+2026-12-27T17:36:40.2100859Z     0xfffffff00ac40b84: add x8, x9, x8
+2026-12-27T17:36:40.2101246Z     0xfffffff00ac40b88: and x19, x8, #0xffffffffffffc000
+2026-12-27T17:36:40.2101622Z     0xfffffff00ac40b8c: lsr x9, x1, #0xe
+2026-12-27T17:36:40.2101984Z     0xfffffff00ac40b90: add x23, x8, x9, lsl #4
+2026-12-27T17:36:40.2102374Z     0xfffffff00ac40b94: cmp x19, x23
+2026-12-27T17:36:40.2102819Z     0xfffffff00ac40b98: b.hs #0xfffffff00ac40cb4
+2026-12-27T17:36:40.2103215Z     0xfffffff00ac40b9c: adrp x20, #0xfffffff00b768000
+2026-12-27T17:36:40.2103594Z     0xfffffff00ac40ba0: add x20, x20, #0x990
+2026-12-27T17:36:40.2103987Z     0xfffffff00ac40ba4: adrp x24, #0xfffffff00b814000
+2026-12-27T17:36:40.2104357Z     0xfffffff00ac40ba8: add x24, x24, #0xe10
+2026-12-27T17:36:40.2104804Z     0xfffffff00ac40bac: adrp x21, #0xfffffff00b814000
+2026-12-27T17:36:40.2105209Z     0xfffffff00ac40bb0: add x21, x21, #0xe08
+2026-12-27T17:36:40.2105562Z     0xfffffff00ac40bb4: b #0xfffffff00ac40bd8
+2026-12-27T17:36:40.2105973Z     0xfffffff00ac40bb8: ldr w8, [x22, #0x4f0]
+2026-12-27T17:36:40.2106488Z     0xfffffff00ac40bbc: mov x2, x8
+2026-12-27T17:36:40.2106817Z     0xfffffff00ac40bc0: casl w2, wzr, [x24]
+2026-12-27T17:36:40.2107193Z     0xfffffff00ac40bc4: cmp w2, w8
+2026-12-27T17:36:40.2107536Z     0xfffffff00ac40bc8: b.ne #0xfffffff00ac40ca4
+2026-12-27T17:36:40.2107912Z     0xfffffff00ac40bcc: add x19, x19, #4, lsl #12
+2026-12-27T17:36:40.2108309Z     0xfffffff00ac40bd0: cmp x19, x23
+2026-12-27T17:36:40.2108660Z     0xfffffff00ac40bd4: b.hs #0xfffffff00ac40cb4
+2026-12-27T17:36:40.2109065Z     0xfffffff00ac40bd8: mov x0, x19
+2026-12-27T17:36:40.2109408Z     0xfffffff00ac40bdc: bl #0xfffffff00ab4cdc8
+2026-12-27T17:36:40.2109782Z     0xfffffff00ac40be0: cbz x0, #0xfffffff00ac40bf0
+2026-12-27T17:36:40.2110194Z     0xfffffff00ac40be4: tst x0, #0x3fffffffc000
+2026-12-27T17:36:40.2110565Z     0xfffffff00ac40be8: b.ne #0xfffffff00ac40bcc
+2026-12-27T17:36:40.2110940Z     0xfffffff00ac40bec: b #0xfffffff00ac40c04
+2026-12-27T17:36:40.2111279Z     0xfffffff00ac40bf0: mov x0, x20
+2026-12-27T17:36:40.2111583Z     0xfffffff00ac40bf4: mov x1, x19
+2026-12-27T17:36:40.2111969Z     0xfffffff00ac40bf8: bl #0xfffffff00ad2a348
+2026-12-27T17:36:40.2112369Z     0xfffffff00ac40bfc: tst x0, #0x3fffffffc000
+2026-12-27T17:36:40.2112753Z     0xfffffff00ac40c00: b.ne #0xfffffff00ac40bcc
+2026-12-27T17:36:40.2113105Z     0xfffffff00ac40c04: mrs x22, tpidr_el1
+2026-12-27T17:36:40.2113503Z     0xfffffff00ac40c08: mov x8, #0
+2026-12-27T17:36:40.2113890Z === func 0xfffffff00ac40ee4 ===
+2026-12-27T17:36:40.2114236Z     0xfffffff00ac40ee4: stp x29, x30, [sp, #0xc0]
+2026-12-27T17:36:40.2114599Z     0xfffffff00ac40ee8: add x29, sp, #0xc0
+2026-12-27T17:36:40.2114964Z     0xfffffff00ac40eec: str x1, [sp, #0x30]
+2026-12-27T17:36:40.2115307Z     0xfffffff00ac40ef0: mov x20, x0
+2026-12-27T17:36:40.2115742Z     0xfffffff00ac40ef4: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2116114Z     0xfffffff00ac40ef8: ldr x1, [x8, #0x340]
+2026-12-27T17:36:40.2116641Z     0xfffffff00ac40efc: adrp x0, #0xfffffff00b744000
+2026-12-27T17:36:40.2117026Z     0xfffffff00ac40f00: add x0, x0, #0x2a8
+2026-12-27T17:36:40.2117384Z     0xfffffff00ac40f04: bl #0xfffffff00abfa9b8
+2026-12-27T17:36:40.2117800Z     0xfffffff00ac40f08: adrp x8, #0xfffffff00b747000
+2026-12-27T17:36:40.2118162Z     0xfffffff00ac40f0c: add x8, x8, #0xf80
+2026-12-27T17:36:40.2118483Z     0xfffffff00ac40f10: add x9, x8, #0xcc0
+2026-12-27T17:36:40.2118867Z     0xfffffff00ac40f14: add x8, x8, #0xd80
+2026-12-27T17:36:40.2119236Z     0xfffffff00ac40f18: cmp x20, x8
+2026-12-27T17:36:40.2119626Z     0xfffffff00ac40f1c: ccmp x20, x9, #0, ls
+2026-12-27T17:36:40.2119998Z     0xfffffff00ac40f20: adrp x8, #0xfffffff00b748000
+2026-12-27T17:36:40.2120352Z     0xfffffff00ac40f24: add x8, x8, #0xe80
+2026-12-27T17:36:40.2120735Z     0xfffffff00ac40f28: ccmp x20, x8, #4, lo
+2026-12-27T17:36:40.2121095Z     0xfffffff00ac40f2c: b.eq #0xfffffff00ac40f60
+2026-12-27T17:36:40.2121483Z     0xfffffff00ac40f30: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2121850Z     0xfffffff00ac40f34: ldrh w8, [x20, #0xc8]
+2026-12-27T17:36:40.2122235Z     0xfffffff00ac40f38: tbnz w8, #2, #0xfffffff00ac40f60
+2026-12-27T17:36:40.2122692Z     0xfffffff00ac40f3c: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2123199Z     0xfffffff00ac40f40: ldr x24, [x8, #0x728]
+2026-12-27T17:36:40.2123661Z     0xfffffff00ac40f44: ldr x8, [sp, #0x30]
+2026-12-27T17:36:40.2124107Z     0xfffffff00ac40f48: mov w28, w8
+2026-12-27T17:36:40.2124570Z     0xfffffff00ac40f4c: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2125096Z     0xfffffff00ac40f50: ldr x8, [x8, #0xed0]
+2026-12-27T17:36:40.2125554Z     0xfffffff00ac40f54: sub x8, x8, x28
+2026-12-27T17:36:40.2126009Z     0xfffffff00ac40f58: cmp x24, x8
+2026-12-27T17:36:40.2126771Z     0xfffffff00ac40f5c: b.hs #0xfffffff00ac40f84
+2026-12-27T17:36:40.2127473Z     0xfffffff00ac40f60: ldp x29, x30, [sp, #0xc0]
+2026-12-27T17:36:40.2127961Z     0xfffffff00ac40f64: ldp x20, x19, [sp, #0xb0]
+2026-12-27T17:36:40.2128398Z     0xfffffff00ac40f68: ldp x22, x21, [sp, #0xa0]
+2026-12-27T17:36:40.2128770Z     0xfffffff00ac40f6c: ldp x24, x23, [sp, #0x90]
+2026-12-27T17:36:40.2129137Z     0xfffffff00ac40f70: ldp x26, x25, [sp, #0x80]
+2026-12-27T17:36:40.2129521Z     0xfffffff00ac40f74: ldp x28, x27, [sp, #0x70]
+2026-12-27T17:36:40.2129927Z     0xfffffff00ac40f78: ldp d9, d8, [sp, #0x60]
+2026-12-27T17:36:40.2130316Z     0xfffffff00ac40f7c: add sp, sp, #0xd0
+2026-12-27T17:36:40.2130676Z     0xfffffff00ac40f80: retab 
+2026-12-27T17:36:40.2130995Z === func 0xfffffff00ac41c4c ===
+2026-12-27T17:36:40.2131342Z     0xfffffff00ac41c4c: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2131696Z     0xfffffff00ac41c50: add x29, sp, #0x30
+2026-12-27T17:36:40.2132065Z     0xfffffff00ac41c54: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2132469Z     0xfffffff00ac41c58: ldr x22, [x8, #0xe00]
+2026-12-27T17:36:40.2132827Z     0xfffffff00ac41c5c: ldr w8, [x22, #0x100]
+2026-12-27T17:36:40.2133233Z     0xfffffff00ac41c60: ldr w9, [x22, #0x104]
+2026-12-27T17:36:40.2133576Z     0xfffffff00ac41c64: cmp w8, w9
+2026-12-27T17:36:40.2133924Z     0xfffffff00ac41c68: b.hs #0xfffffff00ac41db0
+2026-12-27T17:36:40.2134308Z     0xfffffff00ac41c6c: mov x19, x0
+2026-12-27T17:36:40.2134639Z     0xfffffff00ac41c70: sub w9, w9, #1
+2026-12-27T17:36:40.2134985Z     0xfffffff00ac41c74: cmp w0, #0
+2026-12-27T17:36:40.2135328Z     0xfffffff00ac41c78: csel w20, w9, w8, ne
+2026-12-27T17:36:40.2135718Z     0xfffffff00ac41c7c: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2136321Z     0xfffffff00ac41c80: ldrb w23, [x8, #0xfb0]
+2026-12-27T17:36:40.2136748Z     0xfffffff00ac41c84: add x21, x22, x20, lsl #14
+2026-12-27T17:36:40.2137137Z     0xfffffff00ac41c88: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2137525Z     0xfffffff00ac41c8c: ldr x24, [x8, #0xe10]
+2026-12-27T17:36:40.2137894Z     0xfffffff00ac41c90: mov x0, x21
+2026-12-27T17:36:40.2138247Z     0xfffffff00ac41c94: mov w1, #0x4000
+2026-12-27T17:36:40.2138593Z     0xfffffff00ac41c98: mov w2, #0x182
+2026-12-27T17:36:40.2138908Z     0xfffffff00ac41c9c: mov w3, #1
+2026-12-27T17:36:40.2139278Z     0xfffffff00ac41ca0: bl #0xfffffff00ac8ecd8
+2026-12-27T17:36:40.2139679Z     0xfffffff00ac41ca4: cbz w19, #0xfffffff00ac41ce0
+2026-12-27T17:36:40.2140116Z     0xfffffff00ac41ca8: cbnz w0, #0xfffffff00ac41ce0
+2026-12-27T17:36:40.2140476Z     0xfffffff00ac41cac: mov w8, #0x20000
+2026-12-27T17:36:40.2140804Z     0xfffffff00ac41cb0: lsl x1, x8, x23
+2026-12-27T17:36:40.2141181Z     0xfffffff00ac41cb4: madd x0, x1, x20, x24
+2026-12-27T17:36:40.2141567Z     0xfffffff00ac41cb8: mov w2, #0x182
+2026-12-27T17:36:40.2141906Z     0xfffffff00ac41cbc: mov w3, #1
+2026-12-27T17:36:40.2142258Z     0xfffffff00ac41cc0: bl #0xfffffff00ac8ecd8
+2026-12-27T17:36:40.2142634Z     0xfffffff00ac41cc4: cbz w0, #0xfffffff00ac41d34
+2026-12-27T17:36:40.2143012Z     0xfffffff00ac41cc8: mov x0, x21
+2026-12-27T17:36:40.2143403Z     0xfffffff00ac41ccc: mov w1, #0x4000
+2026-12-27T17:36:40.2143734Z     0xfffffff00ac41cd0: mov w2, #0x182
+2026-12-27T17:36:40.2144073Z     0xfffffff00ac41cd4: mov w3, #1
+2026-12-27T17:36:40.2144411Z     0xfffffff00ac41cd8: bl #0xfffffff00ac8edf8
+2026-12-27T17:36:40.2144786Z     0xfffffff00ac41cdc: b #0xfffffff00ac41ce4
+2026-12-27T17:36:40.2145172Z     0xfffffff00ac41ce0: cbz w0, #0xfffffff00ac41d34
+2026-12-27T17:36:40.2145519Z     0xfffffff00ac41ce4: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2145894Z     0xfffffff00ac41ce8: ldr w8, [x19, #0x4f0]
+2026-12-27T17:36:40.2146413Z === func 0xfffffff00ac48610 ===
+2026-12-27T17:36:40.2146856Z     0xfffffff00ac48610: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2147216Z     0xfffffff00ac48614: add x29, sp, #0x20
+2026-12-27T17:36:40.2147563Z     0xfffffff00ac48618: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2147972Z     0xfffffff00ac4861c: ldr x11, [x8, #0xed8]
+2026-12-27T17:36:40.2148332Z     0xfffffff00ac48620: ldrh w10, [x11, #0x34]
+2026-12-27T17:36:40.2148802Z     0xfffffff00ac48624: ldp w13, w12, [x11, #0xa8]
+2026-12-27T17:36:40.2149183Z     0xfffffff00ac48628: ldr w14, [x11, #0x48]
+2026-12-27T17:36:40.2149591Z     0xfffffff00ac4862c: adrp x9, #0xfffffff007de9000
+2026-12-27T17:36:40.2150015Z     0xfffffff00ac48630: ldrh w9, [x9, #0x178]
+2026-12-27T17:36:40.2150367Z     0xfffffff00ac48634: madd w13, w14, w9, w13
+2026-12-27T17:36:40.2150736Z     0xfffffff00ac48638: sub w12, w12, w13
+2026-12-27T17:36:40.2151092Z     0xfffffff00ac4863c: umull x12, w10, w12
+2026-12-27T17:36:40.2151464Z     0xfffffff00ac48640: adrp x10, #0xfffffff007de5000
+2026-12-27T17:36:40.2151852Z     0xfffffff00ac48644: ldr w10, [x10, #0xec8]
+2026-12-27T17:36:40.2152199Z     0xfffffff00ac48648: ldrb w11, [x11, #0x3c]
+2026-12-27T17:36:40.2152547Z     0xfffffff00ac4864c: tst w11, #0x40
+2026-12-27T17:36:40.2152928Z     0xfffffff00ac48650: csinc w11, w10, wzr, ne
+2026-12-27T17:36:40.2153316Z     0xfffffff00ac48654: mul x11, x12, x11
+2026-12-27T17:36:40.2153697Z     0xfffffff00ac48658: cbnz x11, #0xfffffff00ac4869c
+2026-12-27T17:36:40.2154080Z     0xfffffff00ac4865c: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2154453Z     0xfffffff00ac48660: ldr x11, [x8, #0xee0]
+2026-12-27T17:36:40.2154839Z     0xfffffff00ac48664: ldrh w12, [x11, #0x34]
+2026-12-27T17:36:40.2155205Z     0xfffffff00ac48668: ldp w14, w13, [x11, #0xa8]
+2026-12-27T17:36:40.2155566Z     0xfffffff00ac4866c: ldr w15, [x11, #0x48]
+2026-12-27T17:36:40.2155932Z     0xfffffff00ac48670: madd w9, w15, w9, w14
+2026-12-27T17:36:40.2156464Z     0xfffffff00ac48674: sub w9, w13, w9
+2026-12-27T17:36:40.2156866Z     0xfffffff00ac48678: umull x9, w12, w9
+2026-12-27T17:36:40.2157287Z     0xfffffff00ac4867c: ldrb w11, [x11, #0x3c]
+2026-12-27T17:36:40.2157635Z     0xfffffff00ac48680: tst w11, #0x40
+2026-12-27T17:36:40.2157997Z     0xfffffff00ac48684: csinc w10, w10, wzr, ne
+2026-12-27T17:36:40.2158375Z     0xfffffff00ac48688: mul x9, x9, x10
+2026-12-27T17:36:40.2158753Z     0xfffffff00ac4868c: cbnz x9, #0xfffffff00ac486bc
+2026-12-27T17:36:40.2159128Z     0xfffffff00ac48690: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2159479Z     0xfffffff00ac48694: add sp, sp, #0x30
+2026-12-27T17:36:40.2159854Z     0xfffffff00ac48698: retab 
+2026-12-27T17:36:40.2160244Z     0xfffffff00ac4869c: ldr x8, [x8, #0xed8]
+2026-12-27T17:36:40.2160605Z     0xfffffff00ac486a0: ldr x8, [x8, #0x10]
+2026-12-27T17:36:40.2160948Z     0xfffffff00ac486a4: mov w9, #0x1d4d
+2026-12-27T17:36:40.2161292Z     0xfffffff00ac486a8: adrp x10, #0xfffffff007059000
+2026-12-27T17:36:40.2161692Z     0xfffffff00ac486ac: add x10, x10, #0x2b8
+2026-12-27T17:36:40.2162063Z === func 0xfffffff00ac4c034 ===
+2026-12-27T17:36:40.2162409Z     0xfffffff00ac4c034: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2162786Z     0xfffffff00ac4c038: add x29, sp, #0x10
+2026-12-27T17:36:40.2163126Z     0xfffffff00ac4c03c: ldr x20, [x0, #0x320]
+2026-12-27T17:36:40.2163530Z     0xfffffff00ac4c040: adrp x8, #0xfffffff007e11000
+2026-12-27T17:36:40.2163915Z     0xfffffff00ac4c044: ldr w19, [x8, #0x5b8]
+2026-12-27T17:36:40.2164252Z     0xfffffff00ac4c048: cmp x20, #0
+2026-12-27T17:36:40.2164591Z     0xfffffff00ac4c04c: ccmp w19, #0, #4, ne
+2026-12-27T17:36:40.2164945Z     0xfffffff00ac4c050: b.ne #0xfffffff00ac4c05c
+2026-12-27T17:36:40.2165303Z     0xfffffff00ac4c054: mov x0, #0
+2026-12-27T17:36:40.2165654Z     0xfffffff00ac4c058: b #0xfffffff00ac4c0a4
+2026-12-27T17:36:40.2166083Z     0xfffffff00ac4c05c: tbz w19, #0x16, #0xfffffff00ac4c088
+2026-12-27T17:36:40.2166679Z     0xfffffff00ac4c060: ldr x0, [x20, #8]
+2026-12-27T17:36:40.2167017Z     0xfffffff00ac4c064: ldr x8, [x0, #0x20]
+2026-12-27T17:36:40.2167392Z     0xfffffff00ac4c068: adrp x9, #0xfffffff00b70c000
+2026-12-27T17:36:40.2167782Z     0xfffffff00ac4c06c: ldr w9, [x9, #0x2c0]
+2026-12-27T17:36:40.2168103Z     0xfffffff00ac4c070: cmp x8, #0
+2026-12-27T17:36:40.2168455Z     0xfffffff00ac4c074: ccmp w9, #0, #4, ne
+2026-12-27T17:36:40.2168802Z     0xfffffff00ac4c078: b.eq #0xfffffff00ac4c088
+2026-12-27T17:36:40.2169147Z     0xfffffff00ac4c07c: mov x1, x20
+2026-12-27T17:36:40.2169588Z     0xfffffff00ac4c080: mov x2, x19
+2026-12-27T17:36:40.2169935Z     0xfffffff00ac4c084: bl #0xfffffff00abd1de4
+2026-12-27T17:36:40.2170319Z     0xfffffff00ac4c088: add x9, x20, w19, uxth
+2026-12-27T17:36:40.2170659Z     0xfffffff00ac4c08c: ldr x8, [x9, #8]
+2026-12-27T17:36:40.2171068Z     0xfffffff00ac4c090: tbnz w19, #0x1b, #0xfffffff00ac4c09c
+2026-12-27T17:36:40.2171454Z     0xfffffff00ac4c094: mov x9, #0
+2026-12-27T17:36:40.2171781Z     0xfffffff00ac4c098: b #0xfffffff00ac4c0a0
+2026-12-27T17:36:40.2172134Z     0xfffffff00ac4c09c: ldr x9, [x9, #0x10]
+2026-12-27T17:36:40.2172462Z     0xfffffff00ac4c0a0: sub x0, x8, x9
+2026-12-27T17:36:40.2172796Z     0xfffffff00ac4c0a4: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2173245Z     0xfffffff00ac4c0a8: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2173600Z     0xfffffff00ac4c0ac: retab 
+2026-12-27T17:36:40.2173930Z     0xfffffff00ac4c0b0: pacibsp 
+2026-12-27T17:36:40.2174272Z     0xfffffff00ac4c0b4: stp x20, x19, [sp, #-0x20]!
+2026-12-27T17:36:40.2174645Z     0xfffffff00ac4c0b8: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2175024Z     0xfffffff00ac4c0bc: add x29, sp, #0x10
+2026-12-27T17:36:40.2175368Z     0xfffffff00ac4c0c0: ldr x19, [x0, #0x320]
+2026-12-27T17:36:40.2175734Z     0xfffffff00ac4c0c4: adrp x8, #0xfffffff007e11000
+2026-12-27T17:36:40.2176105Z     0xfffffff00ac4c0c8: ldr w20, [x8, #0x688]
+2026-12-27T17:36:40.2176710Z     0xfffffff00ac4c0cc: and w8, w20, #0x10000000
+2026-12-27T17:36:40.2177101Z     0xfffffff00ac4c0d0: cmp x19, #0
+2026-12-27T17:36:40.2177427Z === func 0xfffffff00ac4c0b8 ===
+2026-12-27T17:36:40.2177769Z     0xfffffff00ac4c0b8: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2178220Z     0xfffffff00ac4c0bc: add x29, sp, #0x10
+2026-12-27T17:36:40.2178587Z     0xfffffff00ac4c0c0: ldr x19, [x0, #0x320]
+2026-12-27T17:36:40.2178959Z     0xfffffff00ac4c0c4: adrp x8, #0xfffffff007e11000
+2026-12-27T17:36:40.2179326Z     0xfffffff00ac4c0c8: ldr w20, [x8, #0x688]
+2026-12-27T17:36:40.2179712Z     0xfffffff00ac4c0cc: and w8, w20, #0x10000000
+2026-12-27T17:36:40.2180069Z     0xfffffff00ac4c0d0: cmp x19, #0
+2026-12-27T17:36:40.2180428Z     0xfffffff00ac4c0d4: ccmp w8, #0, #4, ne
+2026-12-27T17:36:40.2180789Z     0xfffffff00ac4c0d8: b.ne #0xfffffff00ac4c0e4
+2026-12-27T17:36:40.2181133Z     0xfffffff00ac4c0dc: mov x0, #0
+2026-12-27T17:36:40.2181451Z     0xfffffff00ac4c0e0: b #0xfffffff00ac4c118
+2026-12-27T17:36:40.2181862Z     0xfffffff00ac4c0e4: tbz w20, #0x16, #0xfffffff00ac4c110
+2026-12-27T17:36:40.2182267Z     0xfffffff00ac4c0e8: ldr x0, [x19, #8]
+2026-12-27T17:36:40.2182601Z     0xfffffff00ac4c0ec: ldr x8, [x0, #0x20]
+2026-12-27T17:36:40.2183014Z     0xfffffff00ac4c0f0: adrp x9, #0xfffffff00b70c000
+2026-12-27T17:36:40.2183367Z     0xfffffff00ac4c0f4: ldr w9, [x9, #0x2c0]
+2026-12-27T17:36:40.2183726Z     0xfffffff00ac4c0f8: cmp x8, #0
+2026-12-27T17:36:40.2184078Z     0xfffffff00ac4c0fc: ccmp w9, #0, #4, ne
+2026-12-27T17:36:40.2184428Z     0xfffffff00ac4c100: b.eq #0xfffffff00ac4c110
+2026-12-27T17:36:40.2184786Z     0xfffffff00ac4c104: mov x1, x19
+2026-12-27T17:36:40.2185101Z     0xfffffff00ac4c108: mov x2, x20
+2026-12-27T17:36:40.2185444Z     0xfffffff00ac4c10c: bl #0xfffffff00abd1de4
+2026-12-27T17:36:40.2185820Z     0xfffffff00ac4c110: add x8, x19, w20, uxth
+2026-12-27T17:36:40.2186338Z     0xfffffff00ac4c114: ldr x0, [x8, #0x20]
+2026-12-27T17:36:40.2186723Z     0xfffffff00ac4c118: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2187088Z     0xfffffff00ac4c11c: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2187446Z     0xfffffff00ac4c120: retab 
+2026-12-27T17:36:40.2187783Z     0xfffffff00ac4c124: pacibsp 
+2026-12-27T17:36:40.2188111Z     0xfffffff00ac4c128: stp x29, x30, [sp, #-0x10]!
+2026-12-27T17:36:40.2188499Z     0xfffffff00ac4c12c: mov x29, sp
+2026-12-27T17:36:40.2188844Z     0xfffffff00ac4c130: adrp x8, #0xfffffff007e8a000
+2026-12-27T17:36:40.2189209Z     0xfffffff00ac4c134: ldr w8, [x8, #0xb38]
+2026-12-27T17:36:40.2189624Z     0xfffffff00ac4c138: cmp w8, #0x13
+2026-12-27T17:36:40.2189950Z     0xfffffff00ac4c13c: b.lo #0xfffffff00ac4c1b8
+2026-12-27T17:36:40.2190411Z     0xfffffff00ac4c140: ldr x1, [x0, #0x418]
+2026-12-27T17:36:40.2190773Z     0xfffffff00ac4c144: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2191131Z     0xfffffff00ac4c148: add x8, x8, #0xe30
+2026-12-27T17:36:40.2191502Z     0xfffffff00ac4c14c: ldp x9, x8, [x8]
+2026-12-27T17:36:40.2191832Z     0xfffffff00ac4c150: cmp x9, x1
+2026-12-27T17:36:40.2192163Z     0xfffffff00ac4c154: ccmp x8, x1, #0, ls
+2026-12-27T17:36:40.2192491Z === func 0xfffffff00ac4ead4 ===
+2026-12-27T17:36:40.2192901Z     0xfffffff00ac4ead4: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2193268Z     0xfffffff00ac4ead8: add x29, sp, #0x20
+2026-12-27T17:36:40.2193626Z     0xfffffff00ac4eadc: cbz x0, #0xfffffff00ac4eb24
+2026-12-27T17:36:40.2193997Z     0xfffffff00ac4eae0: mov x19, x0
+2026-12-27T17:36:40.2194354Z     0xfffffff00ac4eae4: adrp x21, #0xfffffff007de5000
+2026-12-27T17:36:40.2194704Z     0xfffffff00ac4eae8: ldr x0, [x21, #0xff8]
+2026-12-27T17:36:40.2195099Z     0xfffffff00ac4eaec: mov x1, x19
+2026-12-27T17:36:40.2195439Z     0xfffffff00ac4eaf0: bl #0xfffffff00ac468e0
+2026-12-27T17:36:40.2195788Z     0xfffffff00ac4eaf4: add x0, x19, #0x10
+2026-12-27T17:36:40.2196262Z     0xfffffff00ac4eaf8: mov x1, x19
+2026-12-27T17:36:40.2196633Z     0xfffffff00ac4eafc: mov w2, #0x16
+2026-12-27T17:36:40.2197011Z     0xfffffff00ac4eb00: bl #0xfffffff00abc694c
+2026-12-27T17:36:40.2197401Z     0xfffffff00ac4eb04: tbnz w0, #0, #0xfffffff00ac4eb20
+2026-12-27T17:36:40.2197772Z     0xfffffff00ac4eb08: add x0, x19, #0x20
+2026-12-27T17:36:40.2198118Z     0xfffffff00ac4eb0c: mov w8, #-1
+2026-12-27T17:36:40.2198470Z     0xfffffff00ac4eb10: ldaddl w8, w8, [x0]
+2026-12-27T17:36:40.2198916Z     0xfffffff00ac4eb14: cbz w8, #0xfffffff00ac4eb34
+2026-12-27T17:36:40.2199269Z     0xfffffff00ac4eb18: cmp w8, #1
+2026-12-27T17:36:40.2199644Z     0xfffffff00ac4eb1c: b.eq #0xfffffff00ac4eb38
+2026-12-27T17:36:40.2200022Z     0xfffffff00ac4eb20: ldur x0, [x19, #0x10]
+2026-12-27T17:36:40.2200405Z     0xfffffff00ac4eb24: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2200792Z     0xfffffff00ac4eb28: ldp x20, x19, [sp, #0x10]
+2026-12-27T17:36:40.2201154Z     0xfffffff00ac4eb2c: ldp x22, x21, [sp], #0x30
+2026-12-27T17:36:40.2201481Z     0xfffffff00ac4eb30: retab 
+2026-12-27T17:36:40.2201840Z     0xfffffff00ac4eb34: bl #0xfffffff00b41cc98
+2026-12-27T17:36:40.2202221Z     0xfffffff00ac4eb38: ldapur wzr, [x19, #0x20]
+2026-12-27T17:36:40.2202622Z     0xfffffff00ac4eb3c: ldr x20, [x19, #0x10]
+2026-12-27T17:36:40.2202964Z     0xfffffff00ac4eb40: add x8, x20, #1
+2026-12-27T17:36:40.2203277Z     0xfffffff00ac4eb44: cmp x8, #2
+2026-12-27T17:36:40.2203642Z     0xfffffff00ac4eb48: b.lo #0xfffffff00ac4eb64
+2026-12-27T17:36:40.2204016Z     0xfffffff00ac4eb4c: mov x0, x20
+2026-12-27T17:36:40.2204346Z     0xfffffff00ac4eb50: bl #0xfffffff00ab6dfec
+2026-12-27T17:36:40.2204704Z     0xfffffff00ac4eb54: mov x0, x20
+2026-12-27T17:36:40.2205024Z     0xfffffff00ac4eb58: mov x1, #-1
+2026-12-27T17:36:40.2205368Z     0xfffffff00ac4eb5c: mov w2, #0x16
+2026-12-27T17:36:40.2205738Z     0xfffffff00ac4eb60: bl #0xfffffff00abc6aa8
+2026-12-27T17:36:40.2206119Z     0xfffffff00ac4eb64: ldr x8, [x21, #0xff8]
+2026-12-27T17:36:40.2206612Z     0xfffffff00ac4eb68: ldp x20, x21, [x8]
+2026-12-27T17:36:40.2206961Z     0xfffffff00ac4eb6c: ldrh w22, [x20, #0x34]
+2026-12-27T17:36:40.2207318Z     0xfffffff00ac4eb70: mov x0, x19
+2026-12-27T17:36:40.2207659Z === func 0xfffffff00ac5b850 ===
+2026-12-27T17:36:40.2207971Z     0xfffffff00ac5b850: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2210549Z     0xfffffff00ac5b854: add x29, sp, #0x10
+2026-12-27T17:36:40.2210916Z     0xfffffff00ac5b858: tbz w0, #0, #0xfffffff00ac5b88c
+2026-12-27T17:36:40.2211350Z     0xfffffff00ac5b85c: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2211734Z     0xfffffff00ac5b860: ldr w9, [x8, #0x780]
+2026-12-27T17:36:40.2212077Z     0xfffffff00ac5b864: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2212461Z     0xfffffff00ac5b868: add x8, x8, #0x780
+2026-12-27T17:36:40.2212787Z     0xfffffff00ac5b86c: cmp w9, #0
+2026-12-27T17:36:40.2213196Z     0xfffffff00ac5b870: b.le #0xfffffff00ac5b898
+2026-12-27T17:36:40.2213577Z     0xfffffff00ac5b874: sub w10, w9, #1
+2026-12-27T17:36:40.2213899Z     0xfffffff00ac5b878: mov x11, x9
+2026-12-27T17:36:40.2214233Z     0xfffffff00ac5b87c: cas w11, w10, [x8]
+2026-12-27T17:36:40.2214594Z     0xfffffff00ac5b880: cmp w11, w9
+2026-12-27T17:36:40.2214902Z     0xfffffff00ac5b884: mov x9, x11
+2026-12-27T17:36:40.2215261Z     0xfffffff00ac5b888: b.ne #0xfffffff00ac5b86c
+2026-12-27T17:36:40.2215622Z     0xfffffff00ac5b88c: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2215983Z     0xfffffff00ac5b890: add sp, sp, #0x20
+2026-12-27T17:36:40.2216482Z     0xfffffff00ac5b894: retab 
+2026-12-27T17:36:40.2216810Z     0xfffffff00ac5b898: adrp x8, #0xfffffff00705a000
+2026-12-27T17:36:40.2217220Z     0xfffffff00ac5b89c: add x8, x8, #0x72b
+2026-12-27T17:36:40.2217547Z     0xfffffff00ac5b8a0: mov w9, #0x7c
+2026-12-27T17:36:40.2217923Z     0xfffffff00ac5b8a4: stp x8, x9, [sp]
+2026-12-27T17:36:40.2218274Z     0xfffffff00ac5b8a8: adrp x0, #0xfffffff00705a000
+2026-12-27T17:36:40.2218612Z     0xfffffff00ac5b8ac: add x0, x0, #0x6f5
+2026-12-27T17:36:40.2219004Z     0xfffffff00ac5b8b0: bl #0xfffffff00b4076bc
+2026-12-27T17:36:40.2219352Z     0xfffffff00ac5b8b4: pacibsp 
+2026-12-27T17:36:40.2219693Z     0xfffffff00ac5b8b8: stp x20, x19, [sp, #-0x20]!
+2026-12-27T17:36:40.2220066Z     0xfffffff00ac5b8bc: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2220418Z     0xfffffff00ac5b8c0: add x29, sp, #0x10
+2026-12-27T17:36:40.2220785Z     0xfffffff00ac5b8c4: add x8, x0, #1
+2026-12-27T17:36:40.2221145Z     0xfffffff00ac5b8c8: cmp x8, #2
+2026-12-27T17:36:40.2221560Z     0xfffffff00ac5b8cc: b.hs #0xfffffff00ac5b8e0
+2026-12-27T17:36:40.2221917Z     0xfffffff00ac5b8d0: mov x0, #0
+2026-12-27T17:36:40.2222270Z     0xfffffff00ac5b8d4: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2222641Z     0xfffffff00ac5b8d8: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2222986Z     0xfffffff00ac5b8dc: retab 
+2026-12-27T17:36:40.2223284Z     0xfffffff00ac5b8e0: ldrb w8, [x0, #1]
+2026-12-27T17:36:40.2223645Z     0xfffffff00ac5b8e4: tst w8, #7
+2026-12-27T17:36:40.2223998Z     0xfffffff00ac5b8e8: b.eq #0xfffffff00ac5b8d0
+2026-12-27T17:36:40.2224392Z     0xfffffff00ac5b8ec: ldrb w8, [x0]
+2026-12-27T17:36:40.2224717Z === func 0xfffffff00ac5b958 ===
+2026-12-27T17:36:40.2225026Z     0xfffffff00ac5b958: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2225408Z     0xfffffff00ac5b95c: add x29, sp, #0x10
+2026-12-27T17:36:40.2225756Z     0xfffffff00ac5b960: mov x19, x0
+2026-12-27T17:36:40.2226108Z     0xfffffff00ac5b964: adrp x8, #0xfffffff007e8d000
+2026-12-27T17:36:40.2226624Z     0xfffffff00ac5b968: ldr x0, [x8, #0x578]
+2026-12-27T17:36:40.2226968Z     0xfffffff00ac5b96c: mov x1, x19
+2026-12-27T17:36:40.2227314Z     0xfffffff00ac5b970: bl #0xfffffff00ac468e0
+2026-12-27T17:36:40.2227719Z     0xfffffff00ac5b974: add x0, x19, #0x10
+2026-12-27T17:36:40.2228046Z     0xfffffff00ac5b978: mov x1, x19
+2026-12-27T17:36:40.2228376Z     0xfffffff00ac5b97c: mov w2, #0x2e
+2026-12-27T17:36:40.2228721Z     0xfffffff00ac5b980: bl #0xfffffff00abc694c
+2026-12-27T17:36:40.2229181Z     0xfffffff00ac5b984: tbnz w0, #0, #0xfffffff00ac5b990
+2026-12-27T17:36:40.2229565Z     0xfffffff00ac5b988: mov x0, x19
+2026-12-27T17:36:40.2229877Z     0xfffffff00ac5b98c: bl #0xfffffff00ac5b70c
+2026-12-27T17:36:40.2230260Z     0xfffffff00ac5b990: ldur x0, [x19, #0x10]
+2026-12-27T17:36:40.2230616Z     0xfffffff00ac5b994: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2231023Z     0xfffffff00ac5b998: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2231392Z     0xfffffff00ac5b99c: autibsp 
+2026-12-27T17:36:40.2231698Z     0xfffffff00ac5b9a0: ret 
+2026-12-27T17:36:40.2232040Z === func 0xfffffff00ac60a6c ===
+2026-12-27T17:36:40.2232370Z     0xfffffff00ac60a6c: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2232718Z     0xfffffff00ac60a70: add x29, sp, #0x10
+2026-12-27T17:36:40.2233080Z     0xfffffff00ac60a74: mov x19, x3
+2026-12-27T17:36:40.2233427Z     0xfffffff00ac60a78: adrp x8, #0xfffffff007de2000
+2026-12-27T17:36:40.2233883Z     0xfffffff00ac60a7c: ldr x1, [x8, #0xf90]
+2026-12-27T17:36:40.2234270Z     0xfffffff00ac60a80: ldr x0, [x1, #0x3ea0]
+2026-12-27T17:36:40.2234611Z     0xfffffff00ac60a84: mov w2, #0x1d
+2026-12-27T17:36:40.2234986Z     0xfffffff00ac60a88: bl #0xfffffff00abc6dd0
+2026-12-27T17:36:40.2235352Z     0xfffffff00ac60a8c: cbz x0, #0xfffffff00ac60aa8
+2026-12-27T17:36:40.2235715Z     0xfffffff00ac60a90: mov x8, x19
+2026-12-27T17:36:40.2236031Z     0xfffffff00ac60a94: add x16, x19, #0x24
+2026-12-27T17:36:40.2236485Z     0xfffffff00ac60a98: movk x16, #0x1ab, lsl #48
+2026-12-27T17:36:40.2236890Z     0xfffffff00ac60a9c: mov x17, x0
+2026-12-27T17:36:40.2237224Z     0xfffffff00ac60aa0: pacda x17, x16
+2026-12-27T17:36:40.2237615Z     0xfffffff00ac60aa4: b #0xfffffff00ac60ab0
+2026-12-27T17:36:40.2237954Z     0xfffffff00ac60aa8: mov x17, #0
+2026-12-27T17:36:40.2238252Z     0xfffffff00ac60aac: mov x8, x19
+2026-12-27T17:36:40.2238632Z     0xfffffff00ac60ab0: stur x17, [x8, #0x24]
+2026-12-27T17:36:40.2238966Z     0xfffffff00ac60ab4: ldr w9, [x8]
+2026-12-27T17:36:40.2239307Z     0xfffffff00ac60ab8: orr w9, w9, #0x80000000
+2026-12-27T17:36:40.2239665Z     0xfffffff00ac60abc: mov w10, #0x34
+2026-12-27T17:36:40.2240003Z     0xfffffff00ac60ac0: stp w9, w10, [x8]
+2026-12-27T17:36:40.2240372Z     0xfffffff00ac60ac4: mov w9, #1
+2026-12-27T17:36:40.2240736Z     0xfffffff00ac60ac8: str w9, [x8, #0x20]
+2026-12-27T17:36:40.2241092Z     0xfffffff00ac60acc: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2241573Z     0xfffffff00ac60ad0: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2241944Z     0xfffffff00ac60ad4: autibsp 
+2026-12-27T17:36:40.2242273Z     0xfffffff00ac60ad8: ret 
+2026-12-27T17:36:40.2242654Z === func 0xfffffff00ac6c088 ===
+2026-12-27T17:36:40.2243000Z     0xfffffff00ac6c088: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2243345Z     0xfffffff00ac6c08c: add x29, sp, #0x30
+2026-12-27T17:36:40.2243772Z     0xfffffff00ac6c090: adrp x19, #0xfffffff00b786000
+2026-12-27T17:36:40.2244148Z     0xfffffff00ac6c094: ldr x23, [x19, #0xe0]
+2026-12-27T17:36:40.2244515Z     0xfffffff00ac6c098: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2244894Z     0xfffffff00ac6c09c: ldr x20, [x8, #0x7f8]
+2026-12-27T17:36:40.2245282Z     0xfffffff00ac6c0a0: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2245629Z     0xfffffff00ac6c0a4: ldr x8, [x8, #0x7f0]
+2026-12-27T17:36:40.2245997Z     0xfffffff00ac6c0a8: mrs x9, tpidr_el1
+2026-12-27T17:36:40.2246454Z     0xfffffff00ac6c0ac: ldr x10, [x9, #0x1b8]
+2026-12-27T17:36:40.2246812Z     0xfffffff00ac6c0b0: ldr x12, [x10, #0x58]
+2026-12-27T17:36:40.2247226Z     0xfffffff00ac6c0b4: mov x10, x12
+2026-12-27T17:36:40.2247553Z     0xfffffff00ac6c0b8: mrs x11, s3_4_c15_c10_6
+2026-12-27T17:36:40.2247936Z     0xfffffff00ac6c0bc: ldr x12, [x9, #0x1b8]
+2026-12-27T17:36:40.2248280Z     0xfffffff00ac6c0c0: ldr x12, [x12, #0x58]
+2026-12-27T17:36:40.2248614Z     0xfffffff00ac6c0c4: cmp x12, x10
+2026-12-27T17:36:40.2248990Z     0xfffffff00ac6c0c8: b.ne #0xfffffff00ac6c0b4
+2026-12-27T17:36:40.2249342Z     0xfffffff00ac6c0cc: add x21, x11, x10
+2026-12-27T17:36:40.2249735Z     0xfffffff00ac6c0d0: subs x9, x21, x8
+2026-12-27T17:36:40.2250089Z     0xfffffff00ac6c0d4: b.hs #0xfffffff00ac6c0e0
+2026-12-27T17:36:40.2250470Z     0xfffffff00ac6c0d8: mov x9, #0
+2026-12-27T17:36:40.2250830Z     0xfffffff00ac6c0dc: b #0xfffffff00ac6c120
+2026-12-27T17:36:40.2251195Z     0xfffffff00ac6c0e0: adrp x10, #0xfffffff00b704000
+2026-12-27T17:36:40.2251577Z     0xfffffff00ac6c0e4: add x10, x10, #0
+2026-12-27T17:36:40.2251920Z     0xfffffff00ac6c0e8: ldr w10, [x10]
+2026-12-27T17:36:40.2252240Z     0xfffffff00ac6c0ec: udiv x11, x9, x10
+2026-12-27T17:36:40.2252645Z     0xfffffff00ac6c0f0: mov w12, #0xca00
+2026-12-27T17:36:40.2253018Z     0xfffffff00ac6c0f4: movk w12, #0x3b9a, lsl #16
+2026-12-27T17:36:40.2253391Z     0xfffffff00ac6c0f8: msub x9, x11, x10, x9
+2026-12-27T17:36:40.2253798Z     0xfffffff00ac6c0fc: mul x9, x9, x12
+2026-12-27T17:36:40.2254120Z     0xfffffff00ac6c100: udiv x9, x9, x10
+2026-12-27T17:36:40.2254528Z     0xfffffff00ac6c104: madd x9, x11, x12, x9
+2026-12-27T17:36:40.2254956Z     0xfffffff00ac6c108: mov x10, #0x34db
+2026-12-27T17:36:40.2255315Z     0xfffffff00ac6c10c: movk x10, #0xd7b6, lsl #16
+2026-12-27T17:36:40.2255708Z     0xfffffff00ac6c110: movk x10, #0xde82, lsl #32
+2026-12-27T17:36:40.2256079Z     0xfffffff00ac6c114: movk x10, #0x431b, lsl #48
+2026-12-27T17:36:40.2256672Z     0xfffffff00ac6c118: umulh x9, x9, x10
+2026-12-27T17:36:40.2257025Z     0xfffffff00ac6c11c: lsr x9, x9, #0x12
+2026-12-27T17:36:40.2257435Z     0xfffffff00ac6c120: adrp x22, #0xfffffff00b819000
+2026-12-27T17:36:40.2257839Z     0xfffffff00ac6c124: ldrb w10, [x22, #0xeb0]
+2026-12-27T17:36:40.2258197Z === func 0xfffffff00ac6c3e8 ===
+2026-12-27T17:36:40.2258587Z     0xfffffff00ac6c3e8: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2258951Z     0xfffffff00ac6c3ec: add x29, sp, #0x20
+2026-12-27T17:36:40.2259313Z     0xfffffff00ac6c3f0: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2259715Z     0xfffffff00ac6c3f4: ldr w8, [x8, #0xd2c]
+2026-12-27T17:36:40.2260062Z     0xfffffff00ac6c3f8: cmp w8, #1
+2026-12-27T17:36:40.2260483Z     0xfffffff00ac6c3fc: b.ne #0xfffffff00ac6c548
+2026-12-27T17:36:40.2260843Z     0xfffffff00ac6c400: str xzr, [sp, #8]
+2026-12-27T17:36:40.2261188Z     0xfffffff00ac6c404: adrp x8, #0xfffffff00b70a000
+2026-12-27T17:36:40.2261595Z     0xfffffff00ac6c408: ldrb w8, [x8, #0x3f8]
+2026-12-27T17:36:40.2261963Z     0xfffffff00ac6c40c: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2262354Z     0xfffffff00ac6c410: add x9, x9, #0xb7c
+2026-12-27T17:36:40.2262737Z     0xfffffff00ac6c414: adrp x10, #0xfffffff00b790000
+2026-12-27T17:36:40.2263117Z     0xfffffff00ac6c418: add x10, x10, #0xb80
+2026-12-27T17:36:40.2263549Z     0xfffffff00ac6c41c: tst w8, #1
+2026-12-27T17:36:40.2263947Z     0xfffffff00ac6c420: csel x9, x10, x9, ne
+2026-12-27T17:36:40.2264299Z     0xfffffff00ac6c424: ldr w9, [x9]
+2026-12-27T17:36:40.2264682Z     0xfffffff00ac6c428: adrp x10, #0xfffffff00b740000
+2026-12-27T17:36:40.2265062Z     0xfffffff00ac6c42c: ldr w10, [x10, #0x428]
+2026-12-27T17:36:40.2265433Z     0xfffffff00ac6c430: cmp w9, w10
+2026-12-27T17:36:40.2265781Z     0xfffffff00ac6c434: b.hi #0xfffffff00ac6c4e4
+2026-12-27T17:36:40.2266292Z     0xfffffff00ac6c438: tbz w8, #0, #0xfffffff00ac6c470
+2026-12-27T17:36:40.2266739Z     0xfffffff00ac6c43c: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2267113Z     0xfffffff00ac6c440: ldr w8, [x8, #0xbf8]
+2026-12-27T17:36:40.2267536Z     0xfffffff00ac6c444: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2267929Z     0xfffffff00ac6c448: ldr w9, [x9, #0xc1c]
+2026-12-27T17:36:40.2268263Z     0xfffffff00ac6c44c: subs x8, x8, x9
+2026-12-27T17:36:40.2268636Z     0xfffffff00ac6c450: csel x8, xzr, x8, lo
+2026-12-27T17:36:40.2269006Z     0xfffffff00ac6c454: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2269375Z     0xfffffff00ac6c458: ldr w9, [x9, #0xc20]
+2026-12-27T17:36:40.2269727Z     0xfffffff00ac6c45c: subs x8, x8, x9
+2026-12-27T17:36:40.2270095Z     0xfffffff00ac6c460: csel x8, xzr, x8, lo
+2026-12-27T17:36:40.2270465Z     0xfffffff00ac6c464: b #0xfffffff00ac6c478
+2026-12-27T17:36:40.2270848Z     0xfffffff00ac6c468: mov w0, #0
+2026-12-27T17:36:40.2271175Z     0xfffffff00ac6c46c: ret 
+2026-12-27T17:36:40.2271530Z === func 0xfffffff00ac6d90c ===
+2026-12-27T17:36:40.2271880Z     0xfffffff00ac6d90c: stp x29, x30, [sp, #0x60]
+2026-12-27T17:36:40.2272264Z     0xfffffff00ac6d910: add x29, sp, #0x60
+2026-12-27T17:36:40.2272601Z     0xfffffff00ac6d914: mov x19, x1
+2026-12-27T17:36:40.2272916Z     0xfffffff00ac6d918: mov x21, x0
+2026-12-27T17:36:40.2273303Z     0xfffffff00ac6d91c: adrp x8, #0xfffffff00b792000
+2026-12-27T17:36:40.2273697Z     0xfffffff00ac6d920: ldr w8, [x8, #0xa98]
+2026-12-27T17:36:40.2274112Z     0xfffffff00ac6d924: adrp x9, #0xfffffff00b740000
+2026-12-27T17:36:40.2274502Z     0xfffffff00ac6d928: adrp x10, #0xfffffff00b740000
+2026-12-27T17:36:40.2274873Z     0xfffffff00ac6d92c: cbz w8, #0xfffffff00ac6d948
+2026-12-27T17:36:40.2275297Z     0xfffffff00ac6d930: ldr x8, [x9, #0x468]
+2026-12-27T17:36:40.2275649Z     0xfffffff00ac6d934: ldr x9, [x10, #0x460]
+2026-12-27T17:36:40.2276082Z     0xfffffff00ac6d938: stp x9, x8, [sp]
+2026-12-27T17:36:40.2276615Z     0xfffffff00ac6d93c: adrp x0, #0xfffffff00705a000
+2026-12-27T17:36:40.2276997Z     0xfffffff00ac6d940: add x0, x0, #0xe80
+2026-12-27T17:36:40.2277393Z     0xfffffff00ac6d944: bl #0xfffffff00abe38e0
+2026-12-27T17:36:40.2277793Z     0xfffffff00ac6d948: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2278139Z     0xfffffff00ac6d94c: ldr x8, [x20, #0x1b8]
+2026-12-27T17:36:40.2278505Z     0xfffffff00ac6d950: ldr x8, [x8, #0x58]
+2026-12-27T17:36:40.2278855Z     0xfffffff00ac6d954: mov x23, x8
+2026-12-27T17:36:40.2279236Z     0xfffffff00ac6d958: mrs x27, s3_4_c15_c10_6
+2026-12-27T17:36:40.2279600Z     0xfffffff00ac6d95c: ldr x8, [x20, #0x1b8]
+2026-12-27T17:36:40.2279939Z     0xfffffff00ac6d960: ldr x8, [x8, #0x58]
+2026-12-27T17:36:40.2280322Z     0xfffffff00ac6d964: cmp x8, x23
+2026-12-27T17:36:40.2280669Z     0xfffffff00ac6d968: b.ne #0xfffffff00ac6d954
+2026-12-27T17:36:40.2281107Z     0xfffffff00ac6d96c: ldr w8, [x20, #0x4f0]
+2026-12-27T17:36:40.2281491Z     0xfffffff00ac6d970: adrp x28, #0xfffffff00b740000
+2026-12-27T17:36:40.2281846Z     0xfffffff00ac6d974: add x28, x28, #0x1f0
+2026-12-27T17:36:40.2282223Z     0xfffffff00ac6d978: mov x2, x8
+2026-12-27T17:36:40.2282557Z     0xfffffff00ac6d97c: casl w2, wzr, [x28]
+2026-12-27T17:36:40.2282928Z     0xfffffff00ac6d980: cmp w2, w8
+2026-12-27T17:36:40.2283289Z     0xfffffff00ac6d984: b.ne #0xfffffff00ac6dca8
+2026-12-27T17:36:40.2283650Z     0xfffffff00ac6d988: mov x0, x20
+2026-12-27T17:36:40.2284026Z     0xfffffff00ac6d98c: mov w1, #0
+2026-12-27T17:36:40.2284356Z     0xfffffff00ac6d990: mov w2, #0x23
+2026-12-27T17:36:40.2284795Z     0xfffffff00ac6d994: mov w3, #2
+2026-12-27T17:36:40.2285151Z     0xfffffff00ac6d998: bl #0xfffffff00ac31e5c
+2026-12-27T17:36:40.2285535Z     0xfffffff00ac6d99c: adrp x0, #0xfffffff00b768000
+2026-12-27T17:36:40.2285920Z     0xfffffff00ac6d9a0: add x0, x0, #0x538
+2026-12-27T17:36:40.2286409Z     0xfffffff00ac6d9a4: bl #0xfffffff00abd6e88
+2026-12-27T17:36:40.2286790Z     0xfffffff00ac6d9a8: mov x8, #0
+2026-12-27T17:36:40.2287157Z === func 0xfffffff00ac6f1e8 ===
+2026-12-27T17:36:40.2287537Z     0xfffffff00ac6f1e8: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2287913Z     0xfffffff00ac6f1ec: add x29, sp, #0x20
+2026-12-27T17:36:40.2288282Z     0xfffffff00ac6f1f0: adrp x20, #0xfffffff00b790000
+2026-12-27T17:36:40.2288674Z     0xfffffff00ac6f1f4: ldr w14, [x20, #0xbf8]
+2026-12-27T17:36:40.2289079Z     0xfffffff00ac6f1f8: adrp x19, #0xfffffff00b740000
+2026-12-27T17:36:40.2289456Z     0xfffffff00ac6f1fc: ldr w15, [x19, #0x42c]
+2026-12-27T17:36:40.2289814Z     0xfffffff00ac6f200: cmp w14, w15, lsr #3
+2026-12-27T17:36:40.2290005Z     0xfffffff00ac6f204: b.lo #0xfffffff00ac6f248
+2026-12-27T17:36:40.2290148Z     0xfffffff00ac6f208: adrp x15, #0xfffffff00b790000
+2026-12-27T17:36:40.2290333Z     0xfffffff00ac6f20c: ldr w15, [x15, #0xc20]
+2026-12-27T17:36:40.2290473Z     0xfffffff00ac6f210: adrp x16, #0xfffffff00b790000
+2026-12-27T17:36:40.2290684Z     0xfffffff00ac6f214: ldr w16, [x16, #0xc1c]
+2026-12-27T17:36:40.2290854Z     0xfffffff00ac6f218: add w15, w15, w16
+2026-12-27T17:36:40.2290975Z     0xfffffff00ac6f21c: sub w14, w14, w15
+2026-12-27T17:36:40.2291155Z     0xfffffff00ac6f220: adrp x15, #0xfffffff00b739000
+2026-12-27T17:36:40.2291280Z     0xfffffff00ac6f224: ldr w15, [x15, #0x824]
+2026-12-27T17:36:40.2291442Z     0xfffffff00ac6f228: ldr w16, [x8, #0x5ac]
+2026-12-27T17:36:40.2291611Z     0xfffffff00ac6f22c: neg w16, w16
+2026-12-27T17:36:40.2291746Z     0xfffffff00ac6f230: madd w16, w14, w15, w16
+2026-12-27T17:36:40.2291926Z     0xfffffff00ac6f234: lsr w14, w14, #3
+2026-12-27T17:36:40.2292049Z     0xfffffff00ac6f238: mul w14, w14, w15
+2026-12-27T17:36:40.2292212Z     0xfffffff00ac6f23c: orr w15, w13, #0x10
+2026-12-27T17:36:40.2292342Z     0xfffffff00ac6f240: cmp w16, w14
+2026-12-27T17:36:40.2292500Z     0xfffffff00ac6f244: csel w13, w15, w13, hi
+2026-12-27T17:36:40.2292659Z     0xfffffff00ac6f248: ldr w14, [x11, #0xf38]
+2026-12-27T17:36:40.2292866Z     0xfffffff00ac6f24c: ldr w11, [x12, #0xf3c]
+2026-12-27T17:36:40.2293014Z     0xfffffff00ac6f250: add w12, w11, w14
+2026-12-27T17:36:40.2293150Z     0xfffffff00ac6f254: ldr w9, [x9, #0xf30]
+2026-12-27T17:36:40.2293333Z     0xfffffff00ac6f258: ldr w10, [x10, #0xf34]
+2026-12-27T17:36:40.2293456Z     0xfffffff00ac6f25c: add w10, w9, w10
+2026-12-27T17:36:40.2293613Z     0xfffffff00ac6f260: add w10, w12, w10
+2026-12-27T17:36:40.2293771Z     0xfffffff00ac6f264: ldr w8, [x8, #0x5ac]
+2026-12-27T17:36:40.2293906Z     0xfffffff00ac6f268: add w8, w8, w10
+2026-12-27T17:36:40.2294067Z     0xfffffff00ac6f26c: add w8, w8, w8, lsl #2
+2026-12-27T17:36:40.2294191Z     0xfffffff00ac6f270: lsl w8, w8, #1
+2026-12-27T17:36:40.2294371Z     0xfffffff00ac6f274: adrp x12, #0xfffffff00b70a000
+2026-12-27T17:36:40.2294480Z     0xfffffff00ac6f278: ldr w12, [x12, #0x3f0]
+2026-12-27T17:36:40.2294668Z     0xfffffff00ac6f27c: mov w14, #0xa
+2026-12-27T17:36:40.2294850Z     0xfffffff00ac6f280: cmp w12, #0
+2026-12-27T17:36:40.2294973Z     0xfffffff00ac6f284: csel w12, w14, w12, eq
+2026-12-27T17:36:40.2295132Z === func 0xfffffff00ac6f46c ===
+2026-12-27T17:36:40.2295254Z     0xfffffff00ac6f46c: stp x29, x30, [sp, #0x80]
+2026-12-27T17:36:40.2295439Z     0xfffffff00ac6f470: add x29, sp, #0x80
+2026-12-27T17:36:40.2295567Z     0xfffffff00ac6f474: strb wzr, [sp, #0x2f]
+2026-12-27T17:36:40.2295750Z     0xfffffff00ac6f478: adrp x8, #0xfffffff00b789000
+2026-12-27T17:36:40.2295910Z     0xfffffff00ac6f47c: ldr w8, [x8, #0xf6c]
+2026-12-27T17:36:40.2296033Z     0xfffffff00ac6f480: cbz w8, #0xfffffff00ac6f864
+2026-12-27T17:36:40.2296410Z     0xfffffff00ac6f484: adrp x8, #0xfffffff00b711000
+2026-12-27T17:36:40.2296617Z     0xfffffff00ac6f488: ldr w8, [x8, #0xf78]
+2026-12-27T17:36:40.2296775Z     0xfffffff00ac6f48c: mov w9, #0x1e
+2026-12-27T17:36:40.2296893Z     0xfffffff00ac6f490: cmp w8, #0x1e
+2026-12-27T17:36:40.2297033Z     0xfffffff00ac6f494: csel w25, w8, w9, hi
+2026-12-27T17:36:40.2297242Z     0xfffffff00ac6f498: adrp x19, #0xfffffff00b739000
+2026-12-27T17:36:40.2297366Z     0xfffffff00ac6f49c: add x19, x19, #0x8a8
+2026-12-27T17:36:40.2297518Z     0xfffffff00ac6f4a0: ldr x23, [x19]
+2026-12-27T17:36:40.2297633Z     0xfffffff00ac6f4a4: cmp x23, x19
+2026-12-27T17:36:40.2297786Z     0xfffffff00ac6f4a8: b.eq #0xfffffff00ac6f864
+2026-12-27T17:36:40.2297953Z     0xfffffff00ac6f4ac: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2298142Z     0xfffffff00ac6f4b0: adrp x26, #0xfffffff00b740000
+2026-12-27T17:36:40.2298300Z     0xfffffff00ac6f4b4: add x26, x26, #0x1f0
+2026-12-27T17:36:40.2298443Z     0xfffffff00ac6f4b8: adrp x21, #0xfffffff00b768000
+2026-12-27T17:36:40.2298580Z     0xfffffff00ac6f4bc: add x21, x21, #0x538
+2026-12-27T17:36:40.2298744Z     0xfffffff00ac6f4c0: adrp x27, #0xfffffff00b790000
+2026-12-27T17:36:40.2298923Z     0xfffffff00ac6f4c4: add x27, x27, #0xd2c
+2026-12-27T17:36:40.2299064Z     0xfffffff00ac6f4c8: adrp x28, #0xfffffff00b790000
+2026-12-27T17:36:40.2299220Z     0xfffffff00ac6f4cc: add x28, x28, #0x760
+2026-12-27T17:36:40.2299355Z     0xfffffff00ac6f4d0: mov w8, #1
+2026-12-27T17:36:40.2299512Z     0xfffffff00ac6f4d4: dup v0.2d, x8
+2026-12-27T17:36:40.2299678Z     0xfffffff00ac6f4d8: str q0, [sp]
+2026-12-27T17:36:40.2299816Z     0xfffffff00ac6f4dc: adrp x22, #0xfffffff00b72f000
+2026-12-27T17:36:40.2299982Z     0xfffffff00ac6f4e0: b #0xfffffff00ac6f530
+2026-12-27T17:36:40.2300109Z     0xfffffff00ac6f4e4: ldr w8, [x20, #0x4f0]
+2026-12-27T17:36:40.2300258Z     0xfffffff00ac6f4e8: mov x2, x8
+2026-12-27T17:36:40.2300429Z     0xfffffff00ac6f4ec: casl w2, wzr, [x26]
+2026-12-27T17:36:40.2300543Z     0xfffffff00ac6f4f0: cmp w2, w8
+2026-12-27T17:36:40.2300714Z     0xfffffff00ac6f4f4: b.ne #0xfffffff00ac6f7d8
+2026-12-27T17:36:40.2300833Z     0xfffffff00ac6f4f8: mov x0, x23
+2026-12-27T17:36:40.2301031Z     0xfffffff00ac6f4fc: bl #0xfffffff00ac700c8
+2026-12-27T17:36:40.2301160Z     0xfffffff00ac6f500: mov x8, #0
+2026-12-27T17:36:40.2301320Z     0xfffffff00ac6f504: ldr w9, [x20, #0x4f0]
+2026-12-27T17:36:40.2301484Z     0xfffffff00ac6f508: ldr w10, [x20, #0x1c0]
+2026-12-27T17:36:40.2301662Z === func 0xfffffff00ac71778 ===
+2026-12-27T17:36:40.2301839Z     0xfffffff00ac71778: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2301978Z     0xfffffff00ac7177c: add x29, sp, #0x40
+2026-12-27T17:36:40.2302132Z     0xfffffff00ac71780: ldrh w8, [x0, #0x66]
+2026-12-27T17:36:40.2302270Z     0xfffffff00ac71784: adrp x9, #0xfffffff00b786000
+2026-12-27T17:36:40.2302454Z     0xfffffff00ac71788: ldr w9, [x9, #0xf4]
+2026-12-27T17:36:40.2302608Z     0xfffffff00ac7178c: subs w8, w8, w9
+2026-12-27T17:36:40.2302756Z     0xfffffff00ac71790: b.lt #0xfffffff00ac717a4
+2026-12-27T17:36:40.2302911Z     0xfffffff00ac71794: mov x20, x0
+2026-12-27T17:36:40.2303046Z     0xfffffff00ac71798: ldrsw x24, [x0, #0x90]
+2026-12-27T17:36:40.2303201Z     0xfffffff00ac7179c: cmp w8, w24
+2026-12-27T17:36:40.2303319Z     0xfffffff00ac717a0: b.ge #0xfffffff00ac717bc
+2026-12-27T17:36:40.2303517Z     0xfffffff00ac717a4: ldp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2303685Z     0xfffffff00ac717a8: ldp x20, x19, [sp, #0x30]
+2026-12-27T17:36:40.2303820Z     0xfffffff00ac717ac: ldp x22, x21, [sp, #0x20]
+2026-12-27T17:36:40.2304012Z     0xfffffff00ac717b0: ldp x24, x23, [sp, #0x10]
+2026-12-27T17:36:40.2304125Z     0xfffffff00ac717b4: ldp x26, x25, [sp], #0x50
+2026-12-27T17:36:40.2304306Z     0xfffffff00ac717b8: retab 
+2026-12-27T17:36:40.2304429Z     0xfffffff00ac717bc: ldr x19, [x20, #0x98]
+2026-12-27T17:36:40.2304609Z     0xfffffff00ac717c0: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2304768Z     0xfffffff00ac717c4: ldr w8, [x8, #0x8d8]
+2026-12-27T17:36:40.2304869Z     0xfffffff00ac717c8: lsl w9, w24, #1
+2026-12-27T17:36:40.2305046Z     0xfffffff00ac717cc: cmp w24, #0
+2026-12-27T17:36:40.2305223Z     0xfffffff00ac717d0: csel w25, w8, w9, eq
+2026-12-27T17:36:40.2305397Z     0xfffffff00ac717d4: sxtw x8, w25
+2026-12-27T17:36:40.2305527Z     0xfffffff00ac717d8: add x9, x8, w25, sxtw #1
+2026-12-27T17:36:40.2305665Z     0xfffffff00ac717dc: lsl x9, x9, #2
+2026-12-27T17:36:40.2305853Z     0xfffffff00ac717e0: mov w10, #0xc
+2026-12-27T17:36:40.2305977Z     0xfffffff00ac717e4: umulh x8, x8, x10
+2026-12-27T17:36:40.2306129Z     0xfffffff00ac717e8: cmp xzr, x8
+2026-12-27T17:36:40.2306396Z     0xfffffff00ac717ec: ccmp x9, #0, #8, eq
+2026-12-27T17:36:40.2306544Z     0xfffffff00ac717f0: cset w8, lt
+2026-12-27T17:36:40.2306677Z     0xfffffff00ac717f4: cmp w8, #0
+2026-12-27T17:36:40.2306867Z     0xfffffff00ac717f8: mov x8, #-0x8000000000000000
+2026-12-27T17:36:40.2307052Z     0xfffffff00ac717fc: csel x23, x8, x9, ne
+2026-12-27T17:36:40.2307195Z     0xfffffff00ac71800: adrp x8, #0xfffffff007ea3000
+2026-12-27T17:36:40.2307337Z     0xfffffff00ac71804: add x8, x8, #0x670
+2026-12-27T17:36:40.2307477Z     0xfffffff00ac71808: orr x0, x8, #1
+2026-12-27T17:36:40.2307642Z     0xfffffff00ac7180c: mov x1, x23
+2026-12-27T17:36:40.2307758Z     0xfffffff00ac71810: mov w2, #0
+2026-12-27T17:36:40.2307909Z     0xfffffff00ac71814: mov x3, #0
+2026-12-27T17:36:40.2308043Z === func 0xfffffff00ac722d0 ===
+2026-12-27T17:36:40.2308193Z     0xfffffff00ac722d0: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2308388Z     0xfffffff00ac722d4: add x29, sp, #0x30
+2026-12-27T17:36:40.2308532Z     0xfffffff00ac722d8: adrp x19, #0xfffffff00b739000
+2026-12-27T17:36:40.2308698Z     0xfffffff00ac722dc: ldr w8, [x19, #0x8f8]
+2026-12-27T17:36:40.2308816Z     0xfffffff00ac722e0: lsl w9, w8, #0xf
+2026-12-27T17:36:40.2308969Z     0xfffffff00ac722e4: mov w10, #0xc
+2026-12-27T17:36:40.2309150Z     0xfffffff00ac722e8: umaddl x1, w8, w10, x9
+2026-12-27T17:36:40.2309289Z     0xfffffff00ac722ec: adrp x8, #0xfffffff007e87000
+2026-12-27T17:36:40.2309450Z     0xfffffff00ac722f0: ldr x0, [x8, #0xc58]
+2026-12-27T17:36:40.2309563Z     0xfffffff00ac722f4: mov x2, #0
+2026-12-27T17:36:40.2309726Z     0xfffffff00ac722f8: mov w3, #0x8101
+2026-12-27T17:36:40.2309854Z     0xfffffff00ac722fc: mov w4, #0xe
+2026-12-27T17:36:40.2310022Z     0xfffffff00ac72300: mov x5, #0
+2026-12-27T17:36:40.2310190Z     0xfffffff00ac72304: bl #0xfffffff00ac8d800
+2026-12-27T17:36:40.2310329Z     0xfffffff00ac72308: cbnz w0, #0xfffffff00ac723b0
+2026-12-27T17:36:40.2310570Z     0xfffffff00ac7230c: adrp x8, #0xfffffff00b741000
+2026-12-27T17:36:40.2310702Z     0xfffffff00ac72310: add x8, x8, #0xdb0
+2026-12-27T17:36:40.2310867Z     0xfffffff00ac72314: ldr w9, [x19, #0x8f8]
+2026-12-27T17:36:40.2310985Z     0xfffffff00ac72318: lsl w10, w9, #0xe
+2026-12-27T17:36:40.2311137Z     0xfffffff00ac7231c: add x11, x1, x10
+2026-12-27T17:36:40.2311290Z     0xfffffff00ac72320: add x10, x11, x10
+2026-12-27T17:36:40.2311447Z     0xfffffff00ac72324: stp x1, x11, [x8]
+2026-12-27T17:36:40.2311614Z     0xfffffff00ac72328: add x11, x10, x9, lsl #3
+2026-12-27T17:36:40.2311732Z     0xfffffff00ac7232c: eor x16, x10, x11
+2026-12-27T17:36:40.2311906Z     0xfffffff00ac72330: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2312075Z     0xfffffff00ac72334: b.eq #0xfffffff00ac7233c
+2026-12-27T17:36:40.2312225Z     0xfffffff00ac72338: movk x11, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2312391Z     0xfffffff00ac7233c: stp x10, x11, [x8, #0x10]
+2026-12-27T17:36:40.2312532Z     0xfffffff00ac72340: cbz w9, #0xfffffff00ac723ac
+2026-12-27T17:36:40.2312686Z     0xfffffff00ac72344: mov x20, #0
+2026-12-27T17:36:40.2312813Z     0xfffffff00ac72348: adrp x21, #0xfffffff00b741000
+2026-12-27T17:36:40.2313031Z     0xfffffff00ac7234c: add x21, x21, #0xdb8
+2026-12-27T17:36:40.2313180Z     0xfffffff00ac72350: ldr x8, [x21]
+2026-12-27T17:36:40.2313299Z     0xfffffff00ac72354: lsl x9, x20, #0xe
+2026-12-27T17:36:40.2313452Z     0xfffffff00ac72358: add x0, x8, x9
+2026-12-27T17:36:40.2313553Z     0xfffffff00ac7235c: eor x16, x8, x0
+2026-12-27T17:36:40.2313758Z     0xfffffff00ac72360: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2313952Z     0xfffffff00ac72364: b.eq #0xfffffff00ac7236c
+2026-12-27T17:36:40.2314120Z     0xfffffff00ac72368: movk x0, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2314297Z     0xfffffff00ac7236c: str xzr, [sp, #8]
+2026-12-27T17:36:40.2314398Z === func 0xfffffff00ac723e4 ===
+2026-12-27T17:36:40.2314603Z     0xfffffff00ac723e4: stp x29, x30, [sp, #-0x10]!
+2026-12-27T17:36:40.2314722Z     0xfffffff00ac723e8: mov x29, sp
+2026-12-27T17:36:40.2314898Z     0xfffffff00ac723ec: adrp x8, #0xfffffff007e87000
+2026-12-27T17:36:40.2315021Z     0xfffffff00ac723f0: ldr x0, [x8, #0xc58]
+2026-12-27T17:36:40.2315182Z     0xfffffff00ac723f4: adrp x8, #0xfffffff00b739000
+2026-12-27T17:36:40.2315375Z     0xfffffff00ac723f8: ldr w8, [x8, #0x8f8]
+2026-12-27T17:36:40.2315495Z     0xfffffff00ac723fc: lsl w9, w8, #0xf
+2026-12-27T17:36:40.2315647Z     0xfffffff00ac72400: mov w10, #0xc
+2026-12-27T17:36:40.2315775Z     0xfffffff00ac72404: umaddl x2, w8, w10, x9
+2026-12-27T17:36:40.2315943Z     0xfffffff00ac72408: mov w3, #0
+2026-12-27T17:36:40.2316077Z     0xfffffff00ac7240c: mov x4, #0
+2026-12-27T17:36:40.2316393Z     0xfffffff00ac72410: bl #0xfffffff00ac8fba0
+2026-12-27T17:36:40.2316583Z     0xfffffff00ac72414: adrp x8, #0xfffffff00b741000
+2026-12-27T17:36:40.2316705Z     0xfffffff00ac72418: add x8, x8, #0xdb0
+2026-12-27T17:36:40.2316866Z     0xfffffff00ac7241c: movi v0.2d, #0000000000000000
+2026-12-27T17:36:40.2317006Z     0xfffffff00ac72420: stp q0, q0, [x8]
+2026-12-27T17:36:40.2317192Z     0xfffffff00ac72424: ldp x29, x30, [sp], #0x10
+2026-12-27T17:36:40.2317310Z     0xfffffff00ac72428: autibsp 
+2026-12-27T17:36:40.2317485Z     0xfffffff00ac7242c: ret 
+2026-12-27T17:36:40.2317620Z === func 0xfffffff00ac72cb4 ===
+2026-12-27T17:36:40.2317774Z     0xfffffff00ac72cb4: stp x29, x30, [sp, #0x60]
+2026-12-27T17:36:40.2317944Z     0xfffffff00ac72cb8: add x29, sp, #0x60
+2026-12-27T17:36:40.2318084Z     0xfffffff00ac72cbc: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2318246Z     0xfffffff00ac72cc0: ldr w8, [x8, #0xbf8]
+2026-12-27T17:36:40.2318384Z     0xfffffff00ac72cc4: cbz w8, #0xfffffff00ac72e68
+2026-12-27T17:36:40.2318568Z     0xfffffff00ac72cc8: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2318741Z     0xfffffff00ac72ccc: ldr w8, [x8, #0xc28]
+2026-12-27T17:36:40.2318876Z     0xfffffff00ac72cd0: cbz w8, #0xfffffff00ac72e30
+2026-12-27T17:36:40.2319051Z     0xfffffff00ac72cd4: mov x8, #0
+2026-12-27T17:36:40.2319237Z     0xfffffff00ac72cd8: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2319404Z     0xfffffff00ac72cdc: ldr w9, [x19, #0x4f0]
+2026-12-27T17:36:40.2319544Z     0xfffffff00ac72ce0: ldr w10, [x19, #0x1c0]
+2026-12-27T17:36:40.2319699Z     0xfffffff00ac72ce4: add w10, w10, #1
+2026-12-27T17:36:40.2319864Z     0xfffffff00ac72ce8: str w10, [x19, #0x1c0]
+2026-12-27T17:36:40.2319997Z     0xfffffff00ac72cec: orr x9, x9, #0x30000000
+2026-12-27T17:36:40.2320177Z     0xfffffff00ac72cf0: adrp x20, #0xfffffff00b740000
+2026-12-27T17:36:40.2320317Z     0xfffffff00ac72cf4: add x20, x20, #0x1f0
+2026-12-27T17:36:40.2320499Z     0xfffffff00ac72cf8: casa x8, x9, [x20]
+2026-12-27T17:36:40.2320625Z     0xfffffff00ac72cfc: cmp x8, #0
+2026-12-27T17:36:40.2320797Z     0xfffffff00ac72d00: b.ne #0xfffffff00ac72e78
+2026-12-27T17:36:40.2320977Z     0xfffffff00ac72d04: adrp x1, #0xfffffff00b739000
+2026-12-27T17:36:40.2321116Z     0xfffffff00ac72d08: add x1, x1, #0x908
+2026-12-27T17:36:40.2321281Z     0xfffffff00ac72d0c: bl #0xfffffff00abde90c
+2026-12-27T17:36:40.2321423Z     0xfffffff00ac72d10: cbz w0, #0xfffffff00ac72dfc
+2026-12-27T17:36:40.2321599Z     0xfffffff00ac72d14: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2321708Z     0xfffffff00ac72d18: ldr w8, [x8, #0x4b0]
+2026-12-27T17:36:40.2321912Z     0xfffffff00ac72d1c: cbz w8, #0xfffffff00ac72e44
+2026-12-27T17:36:40.2322110Z     0xfffffff00ac72d20: adrp x8, #0xfffffff00b73a000
+2026-12-27T17:36:40.2322240Z     0xfffffff00ac72d24: ldr w9, [x8, #0x85c]
+2026-12-27T17:36:40.2322391Z     0xfffffff00ac72d28: add w9, w9, #1
+2026-12-27T17:36:40.2322495Z     0xfffffff00ac72d2c: str w9, [x8, #0x85c]
+2026-12-27T17:36:40.2322683Z     0xfffffff00ac72d30: add x8, sp, #0x28
+2026-12-27T17:36:40.2325106Z     0xfffffff00ac72d34: adrp x16, #0xfffffff00b794000
+2026-12-27T17:36:40.2325264Z     0xfffffff00ac72d38: add x16, x16, #0xa20
+2026-12-27T17:36:40.2325414Z     0xfffffff00ac72d3c: mov x17, x8
+2026-12-27T17:36:40.2325535Z     0xfffffff00ac72d40: movk x17, #0x6ae1, lsl #48
+2026-12-27T17:36:40.2325743Z     0xfffffff00ac72d44: pacda x16, x17
+2026-12-27T17:36:40.2325874Z     0xfffffff00ac72d48: str x16, [sp, #0x28]
+2026-12-27T17:36:40.2326054Z     0xfffffff00ac72d4c: adrp x9, #0xfffffff00700d000
+2026-12-27T17:36:40.2326342Z     0xfffffff00ac72d50: ldr d0, [x9, #0x9f0]
+2026-12-27T17:36:40.2326502Z === func 0xfffffff00ac73120 ===
+2026-12-27T17:36:40.2326710Z     0xfffffff00ac73120: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2326831Z     0xfffffff00ac73124: add x29, sp, #0x30
+2026-12-27T17:36:40.2327000Z     0xfffffff00ac73128: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2327121Z     0xfffffff00ac7312c: ldr w9, [x8, #0x198]
+2026-12-27T17:36:40.2327288Z     0xfffffff00ac73130: adrp x8, #0xfffffff00b73a000
+2026-12-27T17:36:40.2327430Z     0xfffffff00ac73134: ldr w10, [x8, #0x844]
+2026-12-27T17:36:40.2327617Z     0xfffffff00ac73138: orr w9, w9, w10
+2026-12-27T17:36:40.2327789Z     0xfffffff00ac7313c: cbz w9, #0xfffffff00ac7324c
+2026-12-27T17:36:40.2327916Z     0xfffffff00ac73140: bl #0xfffffff00ac6f11c
+2026-12-27T17:36:40.2328055Z     0xfffffff00ac73144: mov x19, x0
+2026-12-27T17:36:40.2328213Z     0xfffffff00ac73148: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2328384Z     0xfffffff00ac7314c: add x8, x8, #0xd2c
+2026-12-27T17:36:40.2328497Z     0xfffffff00ac73150: ldr w9, [x8]
+2026-12-27T17:36:40.2328651Z     0xfffffff00ac73154: mov w10, #0x1b8
+2026-12-27T17:36:40.2328786Z     0xfffffff00ac73158: mov w11, #0x117
+2026-12-27T17:36:40.2328918Z     0xfffffff00ac7315c: cmp w9, #1
+2026-12-27T17:36:40.2329114Z     0xfffffff00ac73160: csel w9, w11, w10, eq
+2026-12-27T17:36:40.2329232Z     0xfffffff00ac73164: ldr w8, [x8, #8]
+2026-12-27T17:36:40.2329388Z     0xfffffff00ac73168: orr w10, w9, #0x40
+2026-12-27T17:36:40.2329507Z     0xfffffff00ac7316c: cmp w8, #1
+2026-12-27T17:36:40.2329669Z     0xfffffff00ac73170: csel w20, w10, w9, eq
+2026-12-27T17:36:40.2329827Z     0xfffffff00ac73174: mov w8, #0x288
+2026-12-27T17:36:40.2329937Z     0xfffffff00ac73178: tst w0, w8
+2026-12-27T17:36:40.2330110Z     0xfffffff00ac7317c: b.eq #0xfffffff00ac731d0
+2026-12-27T17:36:40.2330312Z     0xfffffff00ac73180: adrp x8, #0xfffffff00b712000
+2026-12-27T17:36:40.2330496Z     0xfffffff00ac73184: add x8, x8, #0x5a0
+2026-12-27T17:36:40.2330624Z     0xfffffff00ac73188: ldar w21, [x8]
+2026-12-27T17:36:40.2330776Z     0xfffffff00ac7318c: cmp w21, #1
+2026-12-27T17:36:40.2330947Z     0xfffffff00ac73190: b.lt #0xfffffff00ac731d0
+2026-12-27T17:36:40.2331058Z     0xfffffff00ac73194: mov x22, #0
+2026-12-27T17:36:40.2331236Z     0xfffffff00ac73198: adrp x23, #0xfffffff00b786000
+2026-12-27T17:36:40.2331372Z     0xfffffff00ac7319c: ldr x8, [x23, #0x550]
+2026-12-27T17:36:40.2331533Z     0xfffffff00ac731a0: add x9, x22, x22, lsl #3
+2026-12-27T17:36:40.2331670Z     0xfffffff00ac731a4: add x10, x8, x9, lsl #3
+2026-12-27T17:36:40.2331847Z     0xfffffff00ac731a8: eor x16, x8, x10
+2026-12-27T17:36:40.2332018Z     0xfffffff00ac731ac: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2332161Z     0xfffffff00ac731b0: b.eq #0xfffffff00ac731b8
+2026-12-27T17:36:40.2332329Z     0xfffffff00ac731b4: movk x10, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2332451Z     0xfffffff00ac731b8: ldr x1, [x10, #8]
+2026-12-27T17:36:40.2332603Z     0xfffffff00ac731bc: add x0, x10, #0x44
+2026-12-27T17:36:40.2332751Z === func 0xfffffff00ac75dfc ===
+2026-12-27T17:36:40.2332901Z     0xfffffff00ac75dfc: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2333059Z     0xfffffff00ac75e00: add x29, sp, #0x20
+2026-12-27T17:36:40.2333197Z     0xfffffff00ac75e04: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2333378Z     0xfffffff00ac75e08: ldr x9, [x8, #0xf0]
+2026-12-27T17:36:40.2333479Z     0xfffffff00ac75e0c: add x9, x9, #1
+2026-12-27T17:36:40.2333726Z     0xfffffff00ac75e10: str x9, [x8, #0xf0]
+2026-12-27T17:36:40.2333874Z     0xfffffff00ac75e14: tst x1, #0x3fff
+2026-12-27T17:36:40.2334002Z     0xfffffff00ac75e18: b.ne #0xfffffff00ac75f1c
+2026-12-27T17:36:40.2334156Z     0xfffffff00ac75e1c: and w8, w2, #0x3fff
+2026-12-27T17:36:40.2334277Z     0xfffffff00ac75e20: cbnz w8, #0xfffffff00ac75f1c
+2026-12-27T17:36:40.2334465Z     0xfffffff00ac75e24: lsr x8, x1, #0x2e
+2026-12-27T17:36:40.2334602Z     0xfffffff00ac75e28: cbnz x8, #0xfffffff00ac75f38
+2026-12-27T17:36:40.2334796Z     0xfffffff00ac75e2c: cbz x0, #0xfffffff00ac75e94
+2026-12-27T17:36:40.2334950Z     0xfffffff00ac75e30: ldr x8, [x0, #8]
+2026-12-27T17:36:40.2335072Z     0xfffffff00ac75e34: adrp x9, #0xfffffff007de8000
+2026-12-27T17:36:40.2335257Z     0xfffffff00ac75e38: add x9, x9, #0xd60
+2026-12-27T17:36:40.2335372Z     0xfffffff00ac75e3c: cmp x8, x9
+2026-12-27T17:36:40.2335528Z     0xfffffff00ac75e40: csel x8, x0, xzr, eq
+2026-12-27T17:36:40.2335664Z     0xfffffff00ac75e44: cbnz w2, #0xfffffff00ac75e9c
+2026-12-27T17:36:40.2335803Z     0xfffffff00ac75e48: lsr x9, x1, #0xe
+2026-12-27T17:36:40.2335989Z     0xfffffff00ac75e4c: ldr w10, [x8, #0x30]
+2026-12-27T17:36:40.2336105Z     0xfffffff00ac75e50: cmp w10, w9
+2026-12-27T17:36:40.2336494Z     0xfffffff00ac75e54: b.ls #0xfffffff00ac75ee0
+2026-12-27T17:36:40.2336624Z     0xfffffff00ac75e58: lsr w9, w10, #7
+2026-12-27T17:36:40.2336762Z     0xfffffff00ac75e5c: tst w10, #0x7f
+2026-12-27T17:36:40.2336898Z     0xfffffff00ac75e60: cinc w11, w9, ne
+2026-12-27T17:36:40.2337071Z     0xfffffff00ac75e64: add x9, x8, #0x38
+2026-12-27T17:36:40.2337221Z     0xfffffff00ac75e68: cmp w11, #2
+2026-12-27T17:36:40.2337355Z     0xfffffff00ac75e6c: b.lo #0xfffffff00ac75eb8
+2026-12-27T17:36:40.2337487Z     0xfffffff00ac75e70: ldr x8, [x9]
+2026-12-27T17:36:40.2337622Z     0xfffffff00ac75e74: lsr x9, x1, #0x12
+2026-12-27T17:36:40.2337808Z     0xfffffff00ac75e78: and x9, x9, #0x3ffffffffff8
+2026-12-27T17:36:40.2337948Z     0xfffffff00ac75e7c: ldr x8, [x8, x9]
+2026-12-27T17:36:40.2338122Z     0xfffffff00ac75e80: cbz x8, #0xfffffff00ac75ee0
+2026-12-27T17:36:40.2338265Z     0xfffffff00ac75e84: ubfx x9, x1, #0xe, #7
+2026-12-27T17:36:40.2338408Z     0xfffffff00ac75e88: add x8, x8, x9, lsl #2
+2026-12-27T17:36:40.2338594Z     0xfffffff00ac75e8c: cbnz x8, #0xfffffff00ac75f00
+2026-12-27T17:36:40.2338720Z     0xfffffff00ac75e90: b #0xfffffff00ac75ee0
+2026-12-27T17:36:40.2338932Z     0xfffffff00ac75e94: mov x8, #0
+2026-12-27T17:36:40.2339070Z     0xfffffff00ac75e98: cbz w2, #0xfffffff00ac75e48
+2026-12-27T17:36:40.2339223Z === func 0xfffffff00ac76984 ===
+2026-12-27T17:36:40.2339431Z     0xfffffff00ac76984: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2339556Z     0xfffffff00ac76988: add x29, sp, #0x40
+2026-12-27T17:36:40.2339708Z     0xfffffff00ac7698c: mov x19, x3
+2026-12-27T17:36:40.2339846Z     0xfffffff00ac76990: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2340002Z     0xfffffff00ac76994: ldr x9, [x8, #0x100]
+2026-12-27T17:36:40.2340132Z     0xfffffff00ac76998: add x9, x9, #1
+2026-12-27T17:36:40.2340290Z     0xfffffff00ac7699c: str x9, [x8, #0x100]
+2026-12-27T17:36:40.2340449Z     0xfffffff00ac769a0: str wzr, [x5]
+2026-12-27T17:36:40.2340583Z     0xfffffff00ac769a4: cbz x0, #0xfffffff00ac76a18
+2026-12-27T17:36:40.2340735Z     0xfffffff00ac769a8: ldr x8, [x0, #8]
+2026-12-27T17:36:40.2340913Z     0xfffffff00ac769ac: adrp x9, #0xfffffff007de8000
+2026-12-27T17:36:40.2341069Z     0xfffffff00ac769b0: add x9, x9, #0xd60
+2026-12-27T17:36:40.2341184Z     0xfffffff00ac769b4: cmp x8, x9
+2026-12-27T17:36:40.2341342Z     0xfffffff00ac769b8: csel x10, x0, xzr, eq
+2026-12-27T17:36:40.2341498Z     0xfffffff00ac769bc: lsr x8, x1, #0x2e
+2026-12-27T17:36:40.2341649Z     0xfffffff00ac769c0: cbnz x8, #0xfffffff00ac76a24
+2026-12-27T17:36:40.2341805Z     0xfffffff00ac769c4: lsr x8, x1, #0xe
+2026-12-27T17:36:40.2341926Z     0xfffffff00ac769c8: ldr w9, [x10, #0x30]
+2026-12-27T17:36:40.2342077Z     0xfffffff00ac769cc: cmp w9, w8
+2026-12-27T17:36:40.2342191Z     0xfffffff00ac769d0: b.ls #0xfffffff00ac76a10
+2026-12-27T17:36:40.2342455Z     0xfffffff00ac769d4: lsr w11, w9, #7
+2026-12-27T17:36:40.2342609Z     0xfffffff00ac769d8: tst w9, #0x7f
+2026-12-27T17:36:40.2342730Z     0xfffffff00ac769dc: cinc w11, w11, ne
+2026-12-27T17:36:40.2342885Z     0xfffffff00ac769e0: add x10, x10, #0x38
+2026-12-27T17:36:40.2342984Z     0xfffffff00ac769e4: cmp w11, #2
+2026-12-27T17:36:40.2343183Z     0xfffffff00ac769e8: b.lo #0xfffffff00ac76a44
+2026-12-27T17:36:40.2343302Z     0xfffffff00ac769ec: ldr x10, [x10]
+2026-12-27T17:36:40.2343456Z     0xfffffff00ac769f0: lsr x11, x1, #0x12
+2026-12-27T17:36:40.2343639Z     0xfffffff00ac769f4: and x11, x11, #0x3ffffffffff8
+2026-12-27T17:36:40.2343827Z     0xfffffff00ac769f8: ldr x10, [x10, x11]
+2026-12-27T17:36:40.2344027Z     0xfffffff00ac769fc: ubfx x11, x1, #0xe, #7
+2026-12-27T17:36:40.2344159Z     0xfffffff00ac76a00: add x11, x10, x11, lsl #2
+2026-12-27T17:36:40.2344309Z     0xfffffff00ac76a04: cmp x10, #0
+2026-12-27T17:36:40.2344445Z     0xfffffff00ac76a08: csel x20, xzr, x11, eq
+2026-12-27T17:36:40.2344594Z     0xfffffff00ac76a0c: b #0xfffffff00ac76a68
+2026-12-27T17:36:40.2344778Z     0xfffffff00ac76a10: mov x20, #0
+2026-12-27T17:36:40.2344903Z     0xfffffff00ac76a14: b #0xfffffff00ac76a68
+2026-12-27T17:36:40.2345053Z     0xfffffff00ac76a18: mov x10, #0
+2026-12-27T17:36:40.2345169Z     0xfffffff00ac76a1c: lsr x8, x1, #0x2e
+2026-12-27T17:36:40.2345348Z     0xfffffff00ac76a20: cbz x8, #0xfffffff00ac769c4
+2026-12-27T17:36:40.2345486Z === func 0xfffffff00ac76b70 ===
+2026-12-27T17:36:40.2345671Z     0xfffffff00ac76b70: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2345829Z     0xfffffff00ac76b74: add x29, sp, #0x20
+2026-12-27T17:36:40.2345968Z     0xfffffff00ac76b78: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2346111Z     0xfffffff00ac76b7c: ldr x9, [x8, #0x108]
+2026-12-27T17:36:40.2346398Z     0xfffffff00ac76b80: add x9, x9, #1
+2026-12-27T17:36:40.2346589Z     0xfffffff00ac76b84: str x9, [x8, #0x108]
+2026-12-27T17:36:40.2346730Z     0xfffffff00ac76b88: cbz x0, #0xfffffff00ac76bf4
+2026-12-27T17:36:40.2346888Z     0xfffffff00ac76b8c: ldr x8, [x0, #8]
+2026-12-27T17:36:40.2347074Z     0xfffffff00ac76b90: adrp x9, #0xfffffff007de8000
+2026-12-27T17:36:40.2347216Z     0xfffffff00ac76b94: add x9, x9, #0xd60
+2026-12-27T17:36:40.2347382Z     0xfffffff00ac76b98: cmp x8, x9
+2026-12-27T17:36:40.2347504Z     0xfffffff00ac76b9c: csel x9, x0, xzr, eq
+2026-12-27T17:36:40.2347662Z     0xfffffff00ac76ba0: lsr x8, x1, #0x2e
+2026-12-27T17:36:40.2347863Z     0xfffffff00ac76ba4: cbnz x8, #0xfffffff00ac76c00
+2026-12-27T17:36:40.2348018Z     0xfffffff00ac76ba8: lsr x8, x1, #0xe
+2026-12-27T17:36:40.2348193Z     0xfffffff00ac76bac: ldr w10, [x9, #0x30]
+2026-12-27T17:36:40.2348308Z     0xfffffff00ac76bb0: cmp w10, w8
+2026-12-27T17:36:40.2348504Z     0xfffffff00ac76bb4: b.ls #0xfffffff00ac76c84
+2026-12-27T17:36:40.2348622Z     0xfffffff00ac76bb8: lsr w11, w10, #7
+2026-12-27T17:36:40.2348777Z     0xfffffff00ac76bbc: tst w10, #0x7f
+2026-12-27T17:36:40.2348913Z     0xfffffff00ac76bc0: cinc w11, w11, ne
+2026-12-27T17:36:40.2349064Z     0xfffffff00ac76bc4: add x9, x9, #0x38
+2026-12-27T17:36:40.2349221Z     0xfffffff00ac76bc8: cmp w11, #2
+2026-12-27T17:36:40.2349354Z     0xfffffff00ac76bcc: b.lo #0xfffffff00ac76c20
+2026-12-27T17:36:40.2349533Z     0xfffffff00ac76bd0: ldr x8, [x9]
+2026-12-27T17:36:40.2349676Z     0xfffffff00ac76bd4: lsr x9, x1, #0x12
+2026-12-27T17:36:40.2349847Z     0xfffffff00ac76bd8: and x9, x9, #0x3ffffffffff8
+2026-12-27T17:36:40.2349994Z     0xfffffff00ac76bdc: ldr x8, [x8, x9]
+2026-12-27T17:36:40.2350175Z     0xfffffff00ac76be0: cbz x8, #0xfffffff00ac76c84
+2026-12-27T17:36:40.2350338Z     0xfffffff00ac76be4: ubfx x9, x1, #0xe, #7
+2026-12-27T17:36:40.2350481Z     0xfffffff00ac76be8: add x0, x8, x9, lsl #2
+2026-12-27T17:36:40.2350658Z     0xfffffff00ac76bec: cbnz x0, #0xfffffff00ac76c48
+2026-12-27T17:36:40.2350787Z     0xfffffff00ac76bf0: b #0xfffffff00ac76c88
+2026-12-27T17:36:40.2350940Z     0xfffffff00ac76bf4: mov x9, #0
+2026-12-27T17:36:40.2351041Z     0xfffffff00ac76bf8: lsr x8, x1, #0x2e
+2026-12-27T17:36:40.2351248Z     0xfffffff00ac76bfc: cbz x8, #0xfffffff00ac76ba8
+2026-12-27T17:36:40.2351484Z     0xfffffff00ac76c00: mov w8, #0x2af
+2026-12-27T17:36:40.2351626Z     0xfffffff00ac76c04: adrp x9, #0xfffffff00705b000
+2026-12-27T17:36:40.2351788Z     0xfffffff00ac76c08: add x9, x9, #0x212
+2026-12-27T17:36:40.2351899Z     0xfffffff00ac76c0c: stp x9, x8, [sp, #8]
+2026-12-27T17:36:40.2352086Z === func 0xfffffff00ac76ffc ===
+2026-12-27T17:36:40.2352226Z     0xfffffff00ac76ffc: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2352382Z     0xfffffff00ac77000: add x29, sp, #0x40
+2026-12-27T17:36:40.2352530Z     0xfffffff00ac77004: mov x20, x3
+2026-12-27T17:36:40.2352627Z     0xfffffff00ac77008: mov x21, x2
+2026-12-27T17:36:40.2352834Z     0xfffffff00ac7700c: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2352981Z     0xfffffff00ac77010: ldr x9, [x8, #0x118]
+2026-12-27T17:36:40.2353133Z     0xfffffff00ac77014: add x9, x9, #1
+2026-12-27T17:36:40.2353255Z     0xfffffff00ac77018: str x9, [x8, #0x118]
+2026-12-27T17:36:40.2353421Z     0xfffffff00ac7701c: adrp x22, #0xfffffff007de8000
+2026-12-27T17:36:40.2353612Z     0xfffffff00ac77020: add x22, x22, #0xd60
+2026-12-27T17:36:40.2353745Z     0xfffffff00ac77024: cbz x0, #0xfffffff00ac77038
+2026-12-27T17:36:40.2353900Z     0xfffffff00ac77028: ldr x8, [x0, #8]
+2026-12-27T17:36:40.2354010Z     0xfffffff00ac7702c: cmp x8, x22
+2026-12-27T17:36:40.2354157Z     0xfffffff00ac77030: csel x19, x0, xzr, eq
+2026-12-27T17:36:40.2354303Z     0xfffffff00ac77034: b #0xfffffff00ac7703c
+2026-12-27T17:36:40.2354487Z     0xfffffff00ac77038: mov x19, #0
+2026-12-27T17:36:40.2354649Z     0xfffffff00ac7703c: str xzr, [sp, #0x18]
+2026-12-27T17:36:40.2354770Z     0xfffffff00ac77040: add x2, sp, #0x18
+2026-12-27T17:36:40.2354901Z     0xfffffff00ac77044: mov x0, x19
+2026-12-27T17:36:40.2355045Z     0xfffffff00ac77048: bl #0xfffffff00ac7674c
+2026-12-27T17:36:40.2355231Z     0xfffffff00ac7704c: cbz x21, #0xfffffff00ac7705c
+2026-12-27T17:36:40.2355350Z     0xfffffff00ac77050: ldr x8, [x21, #8]
+2026-12-27T17:36:40.2355503Z     0xfffffff00ac77054: cmp x8, x22
+2026-12-27T17:36:40.2355651Z     0xfffffff00ac77058: csel x21, x21, xzr, eq
+2026-12-27T17:36:40.2355791Z     0xfffffff00ac7705c: lsr x8, x20, #0x2e
+2026-12-27T17:36:40.2356003Z     0xfffffff00ac77060: cbnz x8, #0xfffffff00ac77110
+2026-12-27T17:36:40.2356119Z     0xfffffff00ac77064: lsr x8, x20, #0xe
+2026-12-27T17:36:40.2356378Z     0xfffffff00ac77068: ldr w10, [x21, #0x30]
+2026-12-27T17:36:40.2356587Z     0xfffffff00ac7706c: cmp w10, w8
+2026-12-27T17:36:40.2356759Z     0xfffffff00ac77070: b.ls #0xfffffff00ac770b0
+2026-12-27T17:36:40.2356929Z     0xfffffff00ac77074: lsr w9, w10, #7
+2026-12-27T17:36:40.2357046Z     0xfffffff00ac77078: tst w10, #0x7f
+2026-12-27T17:36:40.2357201Z     0xfffffff00ac7707c: cinc w11, w9, ne
+2026-12-27T17:36:40.2357319Z     0xfffffff00ac77080: add x9, x21, #0x38
+2026-12-27T17:36:40.2357494Z     0xfffffff00ac77084: cmp w11, #2
+2026-12-27T17:36:40.2357642Z     0xfffffff00ac77088: b.lo #0xfffffff00ac770b8
+2026-12-27T17:36:40.2357790Z     0xfffffff00ac7708c: ldr x8, [x9]
+2026-12-27T17:36:40.2357950Z     0xfffffff00ac77090: lsr x9, x20, #0x12
+2026-12-27T17:36:40.2358095Z     0xfffffff00ac77094: and x9, x9, #0x3ffffffffff8
+2026-12-27T17:36:40.2358243Z     0xfffffff00ac77098: ldr x8, [x8, x9]
+2026-12-27T17:36:40.2358367Z === func 0xfffffff00ac779ec ===
+2026-12-27T17:36:40.2358535Z     0xfffffff00ac779ec: stp x29, x30, [sp, #0xa0]
+2026-12-27T17:36:40.2358658Z     0xfffffff00ac779f0: add x29, sp, #0xa0
+2026-12-27T17:36:40.2358811Z     0xfffffff00ac779f4: str xzr, [sp, #0x48]
+2026-12-27T17:36:40.2359007Z     0xfffffff00ac779f8: adrp x23, #0xfffffff00b741000
+2026-12-27T17:36:40.2359145Z     0xfffffff00ac779fc: ldr x0, [x23, #0xdf0]
+2026-12-27T17:36:40.2359317Z     0xfffffff00ac77a00: adrp x25, #0xfffffff00b790000
+2026-12-27T17:36:40.2359438Z     0xfffffff00ac77a04: ldr w1, [x25, #0xd0c]
+2026-12-27T17:36:40.2359584Z     0xfffffff00ac77a08: mov x2, #0
+2026-12-27T17:36:40.2359679Z     0xfffffff00ac77a0c: mov w3, #0x8101
+2026-12-27T17:36:40.2359858Z     0xfffffff00ac77a10: mov w4, #0xe
+2026-12-27T17:36:40.2360062Z     0xfffffff00ac77a14: mov x5, #0
+2026-12-27T17:36:40.2360187Z     0xfffffff00ac77a18: bl #0xfffffff00ac8d800
+2026-12-27T17:36:40.2360364Z     0xfffffff00ac77a1c: str x1, [sp, #0x30]
+2026-12-27T17:36:40.2360459Z     0xfffffff00ac77a20: mov x8, #0
+2026-12-27T17:36:40.2360635Z     0xfffffff00ac77a24: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2360761Z     0xfffffff00ac77a28: ldr w9, [x20, #0x4f0]
+2026-12-27T17:36:40.2360937Z     0xfffffff00ac77a2c: adrp x28, #0xfffffff00b785000
+2026-12-27T17:36:40.2361090Z     0xfffffff00ac77a30: add x28, x28, #0xf58
+2026-12-27T17:36:40.2361190Z     0xfffffff00ac77a34: casa x8, x9, [x28]
+2026-12-27T17:36:40.2361371Z     0xfffffff00ac77a38: cmp x8, #0
+2026-12-27T17:36:40.2361501Z     0xfffffff00ac77a3c: b.ne #0xfffffff00ac78478
+2026-12-27T17:36:40.2361671Z     0xfffffff00ac77a40: adrp x19, #0xfffffff00b819000
+2026-12-27T17:36:40.2361818Z     0xfffffff00ac77a44: ldrb w8, [x19, #0xed1]
+2026-12-27T17:36:40.2361981Z     0xfffffff00ac77a48: tbz w8, #0, #0xfffffff00ac77ad4
+2026-12-27T17:36:40.2362190Z     0xfffffff00ac77a4c: adrp x21, #0xfffffff00b819000
+2026-12-27T17:36:40.2362308Z     0xfffffff00ac77a50: add x21, x21, #0xed1
+2026-12-27T17:36:40.2362479Z     0xfffffff00ac77a54: adrp x22, #0xfffffff00b785000
+2026-12-27T17:36:40.2362598Z     0xfffffff00ac77a58: add x22, x22, #0xf50
+2026-12-27T17:36:40.2362728Z     0xfffffff00ac77a5c: mov x0, x21
+2026-12-27T17:36:40.2362907Z     0xfffffff00ac77a60: mov w1, #0
+2026-12-27T17:36:40.2363033Z     0xfffffff00ac77a64: bl #0xfffffff00abf61f0
+2026-12-27T17:36:40.2363214Z     0xfffffff00ac77a68: ldr w8, [x20, #0x4f0]
+2026-12-27T17:36:40.2363327Z     0xfffffff00ac77a6c: mov x2, x8
+2026-12-27T17:36:40.2363467Z     0xfffffff00ac77a70: casl w2, wzr, [x28]
+2026-12-27T17:36:40.2363594Z     0xfffffff00ac77a74: cmp w2, w8
+2026-12-27T17:36:40.2363777Z     0xfffffff00ac77a78: b.ne #0xfffffff00ac77aac
+2026-12-27T17:36:40.2363921Z     0xfffffff00ac77a7c: mov x0, #0
+2026-12-27T17:36:40.2364033Z     0xfffffff00ac77a80: mov x1, #0
+2026-12-27T17:36:40.2364165Z     0xfffffff00ac77a84: mov w2, #0
+2026-12-27T17:36:40.2364302Z     0xfffffff00ac77a88: bl #0xfffffff00abf6f90
+2026-12-27T17:36:40.2364458Z === func 0xfffffff00ac78ed8 ===
+2026-12-27T17:36:40.2364589Z     0xfffffff00ac78ed8: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2364768Z     0xfffffff00ac78edc: add x29, sp, #0x30
+2026-12-27T17:36:40.2364935Z     0xfffffff00ac78ee0: mov x20, x0
+2026-12-27T17:36:40.2365106Z     0xfffffff00ac78ee4: adrp x22, #0xfffffff00b740000
+2026-12-27T17:36:40.2365275Z     0xfffffff00ac78ee8: ldr w8, [x22, #0x15c]
+2026-12-27T17:36:40.2365386Z     0xfffffff00ac78eec: cmp w8, #1
+2026-12-27T17:36:40.2365552Z     0xfffffff00ac78ef0: b.ne #0xfffffff00ac78f0c
+2026-12-27T17:36:40.2365687Z     0xfffffff00ac78ef4: adrp x0, #0xfffffff007e8d000
+2026-12-27T17:36:40.2365841Z     0xfffffff00ac78ef8: add x0, x0, #0x738
+2026-12-27T17:36:40.2366024Z     0xfffffff00ac78efc: mov w1, #0
+2026-12-27T17:36:40.2366152Z     0xfffffff00ac78f00: bl #0xfffffff00abd03cc
+2026-12-27T17:36:40.2366446Z     0xfffffff00ac78f04: mov x1, x0
+2026-12-27T17:36:40.2366578Z     0xfffffff00ac78f08: b #0xfffffff00ac78f10
+2026-12-27T17:36:40.2366729Z     0xfffffff00ac78f0c: mov x1, #0
+2026-12-27T17:36:40.2366852Z     0xfffffff00ac78f10: mov x8, #0
+2026-12-27T17:36:40.2367005Z     0xfffffff00ac78f14: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2367127Z     0xfffffff00ac78f18: ldr w9, [x19, #0x4f0]
+2026-12-27T17:36:40.2367304Z     0xfffffff00ac78f1c: adrp x21, #0xfffffff00b785000
+2026-12-27T17:36:40.2367458Z     0xfffffff00ac78f20: add x21, x21, #0xf58
+2026-12-27T17:36:40.2367589Z     0xfffffff00ac78f24: casa x8, x9, [x21]
+2026-12-27T17:36:40.2367761Z     0xfffffff00ac78f28: cmp x8, #0
+2026-12-27T17:36:40.2367894Z     0xfffffff00ac78f2c: b.ne #0xfffffff00ac7923c
+2026-12-27T17:36:40.2368047Z     0xfffffff00ac78f30: lsr x9, x20, #0x21
+2026-12-27T17:36:40.2368227Z     0xfffffff00ac78f34: adrp x10, #0xfffffff00b740000
+2026-12-27T17:36:40.2368358Z     0xfffffff00ac78f38: add x10, x10, #0x180
+2026-12-27T17:36:40.2368567Z     0xfffffff00ac78f3c: mov x8, x10
+2026-12-27T17:36:40.2368680Z     0xfffffff00ac78f40: ldr x8, [x8]
+2026-12-27T17:36:40.2368829Z     0xfffffff00ac78f44: cmp x8, x10
+2026-12-27T17:36:40.2368951Z     0xfffffff00ac78f48: b.eq #0xfffffff00ac79204
+2026-12-27T17:36:40.2369165Z     0xfffffff00ac78f4c: ldr w11, [x8, #0x3c]
+2026-12-27T17:36:40.2369314Z     0xfffffff00ac78f50: cmp w11, w9
+2026-12-27T17:36:40.2369452Z     0xfffffff00ac78f54: b.ne #0xfffffff00ac78f40
+2026-12-27T17:36:40.2369627Z     0xfffffff00ac78f58: cbz x8, #0xfffffff00ac79204
+2026-12-27T17:36:40.2369733Z     0xfffffff00ac78f5c: ldr w10, [x8, #0x40]
+2026-12-27T17:36:40.2369918Z     0xfffffff00ac78f60: tst w10, #3
+2026-12-27T17:36:40.2370050Z     0xfffffff00ac78f64: b.eq #0xfffffff00ac79204
+2026-12-27T17:36:40.2370222Z     0xfffffff00ac78f68: and x9, x20, #0x1ffffffff
+2026-12-27T17:36:40.2370418Z     0xfffffff00ac78f6c: tbnz w10, #1, #0xfffffff00ac790b4
+2026-12-27T17:36:40.2370525Z     0xfffffff00ac78f70: ldr w10, [x22, #0x15c]
+2026-12-27T17:36:40.2370752Z     0xfffffff00ac78f74: cbz w10, #0xfffffff00ac790b4
+2026-12-27T17:36:40.2370864Z === func 0xfffffff00ac79d24 ===
+2026-12-27T17:36:40.2371036Z     0xfffffff00ac79d24: stp x29, x30, [sp, #0x60]
+2026-12-27T17:36:40.2371154Z     0xfffffff00ac79d28: add x29, sp, #0x60
+2026-12-27T17:36:40.2371314Z     0xfffffff00ac79d2c: adrp x24, #0xfffffff00b740000
+2026-12-27T17:36:40.2371509Z     0xfffffff00ac79d30: ldr w8, [x24, #0x198]
+2026-12-27T17:36:40.2371647Z     0xfffffff00ac79d34: cbnz w8, #0xfffffff00ac79ee0
+2026-12-27T17:36:40.2371819Z     0xfffffff00ac79d38: adrp x8, #0xfffffff007e3c000
+2026-12-27T17:36:40.2371941Z     0xfffffff00ac79d3c: ldr w8, [x8, #0x378]
+2026-12-27T17:36:40.2372077Z     0xfffffff00ac79d40: cmp w8, #4
+2026-12-27T17:36:40.2372255Z     0xfffffff00ac79d44: b.ne #0xfffffff00ac79dfc
+2026-12-27T17:36:40.2372414Z     0xfffffff00ac79d48: mov x8, #0
+2026-12-27T17:36:40.2372575Z     0xfffffff00ac79d4c: str xzr, [sp, #0x18]
+2026-12-27T17:36:40.2372698Z     0xfffffff00ac79d50: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2372846Z     0xfffffff00ac79d54: ldr w9, [x19, #0x4f0]
+2026-12-27T17:36:40.2373007Z     0xfffffff00ac79d58: adrp x25, #0xfffffff00b785000
+2026-12-27T17:36:40.2373182Z     0xfffffff00ac79d5c: add x25, x25, #0xf58
+2026-12-27T17:36:40.2373301Z     0xfffffff00ac79d60: casa x8, x9, [x25]
+2026-12-27T17:36:40.2373452Z     0xfffffff00ac79d64: cmp x8, #0
+2026-12-27T17:36:40.2373692Z     0xfffffff00ac79d68: b.ne #0xfffffff00ac79efc
+2026-12-27T17:36:40.2373834Z     0xfffffff00ac79d6c: ldr w8, [x24, #0x198]
+2026-12-27T17:36:40.2374015Z     0xfffffff00ac79d70: cbnz w8, #0xfffffff00ac79ecc
+2026-12-27T17:36:40.2374155Z     0xfffffff00ac79d74: adrp x22, #0xfffffff00b711000
+2026-12-27T17:36:40.2374312Z     0xfffffff00ac79d78: add x22, x22, #0xf90
+2026-12-27T17:36:40.2374426Z     0xfffffff00ac79d7c: mov x0, x22
+2026-12-27T17:36:40.2374592Z     0xfffffff00ac79d80: bl #0xfffffff00ab4d9b0
+2026-12-27T17:36:40.2374754Z     0xfffffff00ac79d84: add w8, w0, #3
+2026-12-27T17:36:40.2374867Z     0xfffffff00ac79d88: sxtw x20, w8
+2026-12-27T17:36:40.2375071Z     0xfffffff00ac79d8c: adrp x0, #0xfffffff007e8b000
+2026-12-27T17:36:40.2375191Z     0xfffffff00ac79d90: add x0, x0, #0x530
+2026-12-27T17:36:40.2375342Z     0xfffffff00ac79d94: mov x1, x20
+2026-12-27T17:36:40.2375465Z     0xfffffff00ac79d98: mov w2, #4
+2026-12-27T17:36:40.2375614Z     0xfffffff00ac79d9c: mov x3, #0
+2026-12-27T17:36:40.2375786Z     0xfffffff00ac79da0: bl #0xfffffff00abcf938
+2026-12-27T17:36:40.2375897Z     0xfffffff00ac79da4: mov x21, x0
+2026-12-27T17:36:40.2376058Z     0xfffffff00ac79da8: stp x22, xzr, [sp]
+2026-12-27T17:36:40.2376329Z     0xfffffff00ac79dac: adrp x2, #0xfffffff00707a000
+2026-12-27T17:36:40.2376496Z     0xfffffff00ac79db0: add x2, x2, #0x2de
+2026-12-27T17:36:40.2376608Z     0xfffffff00ac79db4: mov x1, x20
+2026-12-27T17:36:40.2376800Z     0xfffffff00ac79db8: bl #0xfffffff00b1246b8
+2026-12-27T17:36:40.2376959Z     0xfffffff00ac79dbc: add x1, sp, #0x18
+2026-12-27T17:36:40.2377092Z     0xfffffff00ac79dc0: mov x0, x21
+2026-12-27T17:36:40.2377303Z === func 0xfffffff00ac7b17c ===
+2026-12-27T17:36:40.2377437Z     0xfffffff00ac7b17c: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2377590Z     0xfffffff00ac7b180: add x29, sp, #0x20
+2026-12-27T17:36:40.2377711Z     0xfffffff00ac7b184: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2377902Z     0xfffffff00ac7b188: ldr w8, [x8, #0xd10]
+2026-12-27T17:36:40.2378100Z     0xfffffff00ac7b18c: cbnz w8, #0xfffffff00ac7b26c
+2026-12-27T17:36:40.2378238Z     0xfffffff00ac7b190: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2378395Z     0xfffffff00ac7b194: ldr w8, [x8, #0xc0c]
+2026-12-27T17:36:40.2378516Z     0xfffffff00ac7b198: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2378705Z     0xfffffff00ac7b19c: ldr w9, [x9, #0xc10]
+2026-12-27T17:36:40.2378845Z     0xfffffff00ac7b1a0: adrp x10, #0xfffffff00b790000
+2026-12-27T17:36:40.2379004Z     0xfffffff00ac7b1a4: ldr w10, [x10, #0xc14]
+2026-12-27T17:36:40.2379177Z     0xfffffff00ac7b1a8: adrp x11, #0xfffffff00b70a000
+2026-12-27T17:36:40.2379285Z     0xfffffff00ac7b1ac: ldr w11, [x11, #0x3b8]
+2026-12-27T17:36:40.2379478Z     0xfffffff00ac7b1b0: add w8, w9, w8
+2026-12-27T17:36:40.2379589Z     0xfffffff00ac7b1b4: cmn w8, w10
+2026-12-27T17:36:40.2379779Z     0xfffffff00ac7b1b8: ccmp w11, #0, #0, ne
+2026-12-27T17:36:40.2379914Z     0xfffffff00ac7b1bc: b.eq #0xfffffff00ac7b26c
+2026-12-27T17:36:40.2380073Z     0xfffffff00ac7b1c0: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2380265Z     0xfffffff00ac7b1c4: ands w10, w0, #3
+2026-12-27T17:36:40.2380398Z     0xfffffff00ac7b1c8: b.ne #0xfffffff00ac7b218
+2026-12-27T17:36:40.2380557Z     0xfffffff00ac7b1cc: ldr w9, [x8, #0x174]
+2026-12-27T17:36:40.2380670Z     0xfffffff00ac7b1d0: cmp w9, #1
+2026-12-27T17:36:40.2380826Z     0xfffffff00ac7b1d4: b.eq #0xfffffff00ac7b218
+2026-12-27T17:36:40.2380982Z     0xfffffff00ac7b1d8: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2381184Z     0xfffffff00ac7b1dc: ldr w11, [x9, #0xc20]
+2026-12-27T17:36:40.2381360Z     0xfffffff00ac7b1e0: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2381487Z     0xfffffff00ac7b1e4: ldr w9, [x9, #0xc68]
+2026-12-27T17:36:40.2381631Z     0xfffffff00ac7b1e8: cmp w11, w9, lsr #4
+2026-12-27T17:36:40.2381784Z     0xfffffff00ac7b1ec: b.hi #0xfffffff00ac7b218
+2026-12-27T17:36:40.2381977Z     0xfffffff00ac7b1f0: adrp x11, #0xfffffff00b740000
+2026-12-27T17:36:40.2382103Z     0xfffffff00ac7b1f4: ldr w11, [x11, #0x178]
+2026-12-27T17:36:40.2382342Z     0xfffffff00ac7b1f8: cbnz w11, #0xfffffff00ac7b218
+2026-12-27T17:36:40.2382503Z     0xfffffff00ac7b1fc: adrp x11, #0xfffffff00b790000
+2026-12-27T17:36:40.2382647Z     0xfffffff00ac7b200: ldr w11, [x11, #0xc60]
+2026-12-27T17:36:40.2382863Z     0xfffffff00ac7b204: adrp x12, #0xfffffff00b790000
+2026-12-27T17:36:40.2382986Z     0xfffffff00ac7b208: ldr x12, [x12, #0xc78]
+2026-12-27T17:36:40.2383139Z     0xfffffff00ac7b20c: sub w9, w11, w9
+2026-12-27T17:36:40.2383255Z     0xfffffff00ac7b210: cmp x12, x9
+2026-12-27T17:36:40.2383422Z     0xfffffff00ac7b214: b.hi #0xfffffff00ac7b26c
+2026-12-27T17:36:40.2383609Z     0xfffffff00ac7b218: adrp x9, #0xfffffff00b785000
+2026-12-27T17:36:40.2383728Z === func 0xfffffff00ac7bb44 ===
+2026-12-27T17:36:40.2383899Z     0xfffffff00ac7bb44: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2384022Z     0xfffffff00ac7bb48: add x29, sp, #0x30
+2026-12-27T17:36:40.2384170Z     0xfffffff00ac7bb4c: mov x20, x0
+2026-12-27T17:36:40.2384381Z     0xfffffff00ac7bb50: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2384507Z     0xfffffff00ac7bb54: ldr w8, [x8, #0xc5c]
+2026-12-27T17:36:40.2384684Z     0xfffffff00ac7bb58: cbz w8, #0xfffffff00ac7bbb8
+2026-12-27T17:36:40.2384799Z     0xfffffff00ac7bb5c: mov x8, #0
+2026-12-27T17:36:40.2384959Z     0xfffffff00ac7bb60: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2385098Z     0xfffffff00ac7bb64: ldr w9, [x19, #0x4f0]
+2026-12-27T17:36:40.2385272Z     0xfffffff00ac7bb68: adrp x21, #0xfffffff00b785000
+2026-12-27T17:36:40.2385430Z     0xfffffff00ac7bb6c: add x21, x21, #0xf58
+2026-12-27T17:36:40.2385550Z     0xfffffff00ac7bb70: casa x8, x9, [x21]
+2026-12-27T17:36:40.2385723Z     0xfffffff00ac7bb74: cmp x8, #0
+2026-12-27T17:36:40.2385929Z     0xfffffff00ac7bb78: b.ne #0xfffffff00ac7bc74
+2026-12-27T17:36:40.2386102Z     0xfffffff00ac7bb7c: adrp x8, #0xfffffff00b740000
+2026-12-27T17:36:40.2386327Z     0xfffffff00ac7bb80: ldr x8, [x8, #0x180]
+2026-12-27T17:36:40.2386490Z     0xfffffff00ac7bb84: cmp x8, #0
+2026-12-27T17:36:40.2386672Z     0xfffffff00ac7bb88: adrp x9, #0xfffffff00b740000
+2026-12-27T17:36:40.2386815Z     0xfffffff00ac7bb8c: add x9, x9, #0x180
+2026-12-27T17:36:40.2386977Z     0xfffffff00ac7bb90: ccmp x8, x9, #4, ne
+2026-12-27T17:36:40.2387110Z     0xfffffff00ac7bb94: b.eq #0xfffffff00ac7bbb0
+2026-12-27T17:36:40.2387298Z     0xfffffff00ac7bb98: ldr w10, [x8, #0x40]
+2026-12-27T17:36:40.2387397Z     0xfffffff00ac7bb9c: cmp w10, #1
+2026-12-27T17:36:40.2387595Z     0xfffffff00ac7bba0: b.eq #0xfffffff00ac7bc2c
+2026-12-27T17:36:40.2387743Z     0xfffffff00ac7bba4: ldr x8, [x8]
+2026-12-27T17:36:40.2387857Z     0xfffffff00ac7bba8: cmp x8, x9
+2026-12-27T17:36:40.2388031Z     0xfffffff00ac7bbac: b.ne #0xfffffff00ac7bb98
+2026-12-27T17:36:40.2388132Z     0xfffffff00ac7bbb0: mov w0, #0
+2026-12-27T17:36:40.2388328Z     0xfffffff00ac7bbb4: b #0xfffffff00ac7bc40
+2026-12-27T17:36:40.2388465Z     0xfffffff00ac7bbb8: adrp x0, #0xfffffff00b711000
+2026-12-27T17:36:40.2388618Z     0xfffffff00ac7bbbc: add x0, x0, #0xf90
+2026-12-27T17:36:40.2388801Z     0xfffffff00ac7bbc0: add x1, sp, #8
+2026-12-27T17:36:40.2388920Z     0xfffffff00ac7bbc4: bl #0xfffffff00b1979d0
+2026-12-27T17:36:40.2389105Z     0xfffffff00ac7bbc8: ldr x19, [sp, #8]
+2026-12-27T17:36:40.2389243Z     0xfffffff00ac7bbcc: cbz x19, #0xfffffff00ac7bc68
+2026-12-27T17:36:40.2389392Z     0xfffffff00ac7bbd0: mov x0, x19
+2026-12-27T17:36:40.2389503Z     0xfffffff00ac7bbd4: mov x1, x20
+2026-12-27T17:36:40.2389653Z     0xfffffff00ac7bbd8: bl #0xfffffff00b19809c
+2026-12-27T17:36:40.2389837Z     0xfffffff00ac7bbdc: cmp w0, #0
+2026-12-27T17:36:40.2389956Z     0xfffffff00ac7bbe0: cset w21, eq
+2026-12-27T17:36:40.2390110Z === func 0xfffffff00ac85a94 ===
+2026-12-27T17:36:40.2390273Z     0xfffffff00ac85a94: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2390418Z     0xfffffff00ac85a98: add x29, sp, #0x30
+2026-12-27T17:36:40.2390578Z     0xfffffff00ac85a9c: adrp x20, #0xfffffff00b790000
+2026-12-27T17:36:40.2390757Z     0xfffffff00ac85aa0: ldr w8, [x20, #0xd24]
+2026-12-27T17:36:40.2390906Z     0xfffffff00ac85aa4: cmp w8, #1
+2026-12-27T17:36:40.2391109Z     0xfffffff00ac85aa8: b.eq #0xfffffff00ac85b8c
+2026-12-27T17:36:40.2391252Z     0xfffffff00ac85aac: ldr w8, [x0, #0x74]
+2026-12-27T17:36:40.2391396Z     0xfffffff00ac85ab0: and w8, w8, #0x30000
+2026-12-27T17:36:40.2391574Z     0xfffffff00ac85ab4: cmp w8, #0x20, lsl #12
+2026-12-27T17:36:40.2391708Z     0xfffffff00ac85ab8: b.eq #0xfffffff00ac85b8c
+2026-12-27T17:36:40.2391889Z     0xfffffff00ac85abc: mov x8, #0
+2026-12-27T17:36:40.2392032Z     0xfffffff00ac85ac0: mrs x19, tpidr_el1
+2026-12-27T17:36:40.2392175Z     0xfffffff00ac85ac4: ldr w9, [x19, #0x4f0]
+2026-12-27T17:36:40.2392350Z     0xfffffff00ac85ac8: ldr w10, [x19, #0x1c0]
+2026-12-27T17:36:40.2392471Z     0xfffffff00ac85acc: add w10, w10, #1
+2026-12-27T17:36:40.2392637Z     0xfffffff00ac85ad0: str w10, [x19, #0x1c0]
+2026-12-27T17:36:40.2392766Z     0xfffffff00ac85ad4: orr x9, x9, #0x30000000
+2026-12-27T17:36:40.2392951Z     0xfffffff00ac85ad8: adrp x21, #0xfffffff00b768000
+2026-12-27T17:36:40.2393119Z     0xfffffff00ac85adc: add x21, x21, #0xec8
+2026-12-27T17:36:40.2393270Z     0xfffffff00ac85ae0: casa x8, x9, [x21]
+2026-12-27T17:36:40.2393420Z     0xfffffff00ac85ae4: cmp x8, #0
+2026-12-27T17:36:40.2393554Z     0xfffffff00ac85ae8: b.ne #0xfffffff00ac85ba0
+2026-12-27T17:36:40.2393723Z     0xfffffff00ac85aec: ldr w8, [x20, #0xd24]
+2026-12-27T17:36:40.2393858Z     0xfffffff00ac85af0: cmp w8, #1
+2026-12-27T17:36:40.2394020Z     0xfffffff00ac85af4: b.eq #0xfffffff00ac85b78
+2026-12-27T17:36:40.2394172Z     0xfffffff00ac85af8: mov x0, x1
+2026-12-27T17:36:40.2394285Z     0xfffffff00ac85afc: mov x20, x1
+2026-12-27T17:36:40.2394480Z     0xfffffff00ac85b00: mov w1, #1
+2026-12-27T17:36:40.2394691Z     0xfffffff00ac85b04: bl #0xfffffff00acdaf74
+2026-12-27T17:36:40.2394866Z     0xfffffff00ac85b08: mov x0, x20
+2026-12-27T17:36:40.2394997Z     0xfffffff00ac85b0c: bl #0xfffffff00acdb4f4
+2026-12-27T17:36:40.2395168Z     0xfffffff00ac85b10: mov x8, #0x2400000000
+2026-12-27T17:36:40.2395322Z     0xfffffff00ac85b14: add x9, x20, x8
+2026-12-27T17:36:40.2395457Z     0xfffffff00ac85b18: lsr x9, x9, #6
+2026-12-27T17:36:40.2395607Z     0xfffffff00ac85b1c: cmp x20, #0
+2026-12-27T17:36:40.2395732Z     0xfffffff00ac85b20: csel w9, wzr, w9, eq
+2026-12-27T17:36:40.2395906Z     0xfffffff00ac85b24: adrp x10, #0xfffffff00b768000
+2026-12-27T17:36:40.2396010Z     0xfffffff00ac85b28: add x10, x10, #0x600
+2026-12-27T17:36:40.2396319Z     0xfffffff00ac85b2c: add x8, x10, x8
+2026-12-27T17:36:40.2396485Z     0xfffffff00ac85b30: lsr x8, x8, #6
+2026-12-27T17:36:40.2396601Z === func 0xfffffff00ac88dfc ===
+2026-12-27T17:36:40.2396770Z     0xfffffff00ac88dfc: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2396881Z     0xfffffff00ac88e00: add x29, sp, #0x10
+2026-12-27T17:36:40.2397066Z     0xfffffff00ac88e04: mov x19, x0
+2026-12-27T17:36:40.2397207Z     0xfffffff00ac88e08: adrp x8, #0xfffffff00b747000
+2026-12-27T17:36:40.2397370Z     0xfffffff00ac88e0c: ldr w8, [x8, #0xf58]
+2026-12-27T17:36:40.2397544Z     0xfffffff00ac88e10: cbnz w8, #0xfffffff00ac88e98
+2026-12-27T17:36:40.2397669Z     0xfffffff00ac88e14: adrp x8, #0xfffffff007de5000
+2026-12-27T17:36:40.2397881Z     0xfffffff00ac88e18: ldr x8, [x8, #0xd88]
+2026-12-27T17:36:40.2398024Z     0xfffffff00ac88e1c: adrp x1, #0xfffffff00b747000
+2026-12-27T17:36:40.2398180Z     0xfffffff00ac88e20: add x1, x1, #0x350
+2026-12-27T17:36:40.2398312Z     0xfffffff00ac88e24: eor x9, x1, x1, lsr #31
+2026-12-27T17:36:40.2398450Z     0xfffffff00ac88e28: mov x10, #0xa185
+2026-12-27T17:36:40.2398649Z     0xfffffff00ac88e2c: movk x10, #0x728e, lsl #16
+2026-12-27T17:36:40.2398783Z     0xfffffff00ac88e30: movk x10, #0xd329, lsl #32
+2026-12-27T17:36:40.2398952Z     0xfffffff00ac88e34: movk x10, #0x7fb5, lsl #48
+2026-12-27T17:36:40.2399072Z     0xfffffff00ac88e38: mul x9, x9, x10
+2026-12-27T17:36:40.2399226Z     0xfffffff00ac88e3c: eor x9, x9, x9, lsr #27
+2026-12-27T17:36:40.2399361Z     0xfffffff00ac88e40: mov x10, #0xd44d
+2026-12-27T17:36:40.2399571Z     0xfffffff00ac88e44: movk x10, #0xbc2d, lsl #16
+2026-12-27T17:36:40.2399740Z     0xfffffff00ac88e48: movk x10, #0xdef4, lsl #32
+2026-12-27T17:36:40.2399931Z     0xfffffff00ac88e4c: movk x10, #0x81da, lsl #48
+2026-12-27T17:36:40.2400066Z     0xfffffff00ac88e50: mul x9, x9, x10
+2026-12-27T17:36:40.2400204Z     0xfffffff00ac88e54: lsr x10, x9, #0x21
+2026-12-27T17:36:40.2400372Z     0xfffffff00ac88e58: eor w9, w10, w9
+2026-12-27T17:36:40.2400514Z     0xfffffff00ac88e5c: adrp x10, #0xfffffff007de5000
+2026-12-27T17:36:40.2400676Z     0xfffffff00ac88e60: ldr w10, [x10, #0xd90]
+2026-12-27T17:36:40.2400842Z     0xfffffff00ac88e64: sub w10, w10, #1
+2026-12-27T17:36:40.2400972Z     0xfffffff00ac88e68: and w9, w10, w9
+2026-12-27T17:36:40.2401142Z     0xfffffff00ac88e6c: mov w10, #0x18
+2026-12-27T17:36:40.2401261Z     0xfffffff00ac88e70: umull x9, w9, w10
+2026-12-27T17:36:40.2401417Z     0xfffffff00ac88e74: add x0, x8, x9
+2026-12-27T17:36:40.2401534Z     0xfffffff00ac88e78: eor x16, x8, x0
+2026-12-27T17:36:40.2401712Z     0xfffffff00ac88e7c: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2401895Z     0xfffffff00ac88e80: b.eq #0xfffffff00ac88e88
+2026-12-27T17:36:40.2402027Z     0xfffffff00ac88e84: movk x0, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2402182Z     0xfffffff00ac88e88: mov w2, #0
+2026-12-27T17:36:40.2402317Z     0xfffffff00ac88e8c: mov w3, #0
+2026-12-27T17:36:40.2402473Z     0xfffffff00ac88e90: mov w4, #-1
+2026-12-27T17:36:40.2402617Z     0xfffffff00ac88e94: bl #0xfffffff00ac3c928
+2026-12-27T17:36:40.2402766Z     0xfffffff00ac88e98: cmp w19, #0
+2026-12-27T17:36:40.2402916Z === func 0xfffffff00ac934ec ===
+2026-12-27T17:36:40.2403049Z     0xfffffff00ac934ec: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2403206Z     0xfffffff00ac934f0: add x29, sp, #0x30
+2026-12-27T17:36:40.2403419Z     0xfffffff00ac934f4: adrp x8, #0xfffffff007de8000
+2026-12-27T17:36:40.2403574Z     0xfffffff00ac934f8: ldr w8, [x8, #0xf44]
+2026-12-27T17:36:40.2403715Z     0xfffffff00ac934fc: cbz w8, #0xfffffff00ac9362c
+2026-12-27T17:36:40.2403892Z     0xfffffff00ac93500: mov x20, x3
+2026-12-27T17:36:40.2404041Z     0xfffffff00ac93504: mov x21, x2
+2026-12-27T17:36:40.2404173Z     0xfffffff00ac93508: mov x19, x1
+2026-12-27T17:36:40.2404317Z     0xfffffff00ac9350c: mov x22, x0
+2026-12-27T17:36:40.2404442Z     0xfffffff00ac93510: ldr x23, [x0, #0x58]
+2026-12-27T17:36:40.2404622Z     0xfffffff00ac93514: adrp x8, #0xfffffff007e8a000
+2026-12-27T17:36:40.2404730Z     0xfffffff00ac93518: ldr w8, [x8, #0xb38]
+2026-12-27T17:36:40.2404917Z     0xfffffff00ac9351c: mrs x0, tpidr_el1
+2026-12-27T17:36:40.2405076Z     0xfffffff00ac93520: cmp w8, #0x12
+2026-12-27T17:36:40.2405235Z     0xfffffff00ac93524: b.ls #0xfffffff00ac93650
+2026-12-27T17:36:40.2405400Z     0xfffffff00ac93528: bl #0xfffffff00ac4be50
+2026-12-27T17:36:40.2405524Z     0xfffffff00ac9352c: cbz x0, #0xfffffff00ac93558
+2026-12-27T17:36:40.2405733Z     0xfffffff00ac93530: adrp x8, #0xfffffff007e88000
+2026-12-27T17:36:40.2405854Z     0xfffffff00ac93534: ldr x8, [x8, #0x578]
+2026-12-27T17:36:40.2406005Z     0xfffffff00ac93538: cmp x0, x8
+2026-12-27T17:36:40.2406275Z     0xfffffff00ac9353c: b.eq #0xfffffff00ac93558
+2026-12-27T17:36:40.2406400Z     0xfffffff00ac93540: ldr x16, [x0, #0x28]!
+2026-12-27T17:36:40.2406605Z     0xfffffff00ac93544: cbz x16, #0xfffffff00ac93558
+2026-12-27T17:36:40.2406718Z     0xfffffff00ac93548: mov x17, x0
+2026-12-27T17:36:40.2406912Z     0xfffffff00ac9354c: movk x17, #0x5ef8, lsl #48
+2026-12-27T17:36:40.2407029Z     0xfffffff00ac93550: autda x16, x17
+2026-12-27T17:36:40.2407190Z     0xfffffff00ac93554: cbnz x16, #0xfffffff00ac93560
+2026-12-27T17:36:40.2407374Z     0xfffffff00ac93558: mov x16, x23
+2026-12-27T17:36:40.2407513Z     0xfffffff00ac9355c: cbz x23, #0xfffffff00ac9362c
+2026-12-27T17:36:40.2407681Z     0xfffffff00ac93560: ldrb w8, [x16, #0xfb]
+2026-12-27T17:36:40.2407840Z     0xfffffff00ac93564: tbz w8, #1, #0xfffffff00ac9362c
+2026-12-27T17:36:40.2407985Z     0xfffffff00ac93568: ldr w8, [x23, #0xf8]
+2026-12-27T17:36:40.2408177Z     0xfffffff00ac9356c: ldr w9, [x21, #0x38]
+2026-12-27T17:36:40.2408340Z     0xfffffff00ac93570: tbz w8, #0x10, #0xfffffff00ac93580
+2026-12-27T17:36:40.2408551Z     0xfffffff00ac93574: tbz w9, #7, #0xfffffff00ac93580
+2026-12-27T17:36:40.2408740Z     0xfffffff00ac93578: mov x8, #0x100000000000000
+2026-12-27T17:36:40.2408896Z     0xfffffff00ac9357c: b #0xfffffff00ac93608
+2026-12-27T17:36:40.2409077Z     0xfffffff00ac93580: tbnz w9, #0x12, #0xfffffff00ac935f0
+2026-12-27T17:36:40.2409237Z     0xfffffff00ac93584: cmp w20, #3
+2026-12-27T17:36:40.2409408Z     0xfffffff00ac93588: b.ne #0xfffffff00ac93590
+2026-12-27T17:36:40.2409523Z === func 0xfffffff00acb3998 ===
+2026-12-27T17:36:40.2409675Z     0xfffffff00acb3998: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2409814Z     0xfffffff00acb399c: add x29, sp, #0x10
+2026-12-27T17:36:40.2410010Z     0xfffffff00acb39a0: mov x20, x1
+2026-12-27T17:36:40.2410125Z     0xfffffff00acb39a4: mov x19, x0
+2026-12-27T17:36:40.2410303Z     0xfffffff00acb39a8: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2410444Z     0xfffffff00acb39ac: ldr x8, [x8, #0x320]
+2026-12-27T17:36:40.2410578Z     0xfffffff00acb39b0: ldp x0, x1, [x8]
+2026-12-27T17:36:40.2410754Z     0xfffffff00acb39b4: mov w2, #0x8000
+2026-12-27T17:36:40.2410885Z     0xfffffff00acb39b8: bl #0xfffffff00ac43174
+2026-12-27T17:36:40.2411064Z     0xfffffff00acb39bc: adrp x8, #0xfffffff007012000
+2026-12-27T17:36:40.2411182Z     0xfffffff00acb39c0: add x8, x8, #0x2b8
+2026-12-27T17:36:40.2411350Z     0xfffffff00acb39c4: ldp q0, q1, [x8, #0xc0]
+2026-12-27T17:36:40.2411548Z     0xfffffff00acb39c8: stp q0, q1, [x0, #0xc0]
+2026-12-27T17:36:40.2411669Z     0xfffffff00acb39cc: ldr q0, [x8, #0xe0]
+2026-12-27T17:36:40.2411828Z     0xfffffff00acb39d0: str q0, [x0, #0xe0]
+2026-12-27T17:36:40.2411957Z     0xfffffff00acb39d4: ldp q0, q1, [x8, #0x80]
+2026-12-27T17:36:40.2412173Z     0xfffffff00acb39d8: stp q0, q1, [x0, #0x80]
+2026-12-27T17:36:40.2412317Z     0xfffffff00acb39dc: ldp q1, q0, [x8, #0xa0]
+2026-12-27T17:36:40.2412473Z     0xfffffff00acb39e0: stp q1, q0, [x0, #0xa0]
+2026-12-27T17:36:40.2412630Z     0xfffffff00acb39e4: ldp q0, q1, [x8, #0x40]
+2026-12-27T17:36:40.2412755Z     0xfffffff00acb39e8: stp q0, q1, [x0, #0x40]
+2026-12-27T17:36:40.2412947Z     0xfffffff00acb39ec: ldp q1, q0, [x8, #0x60]
+2026-12-27T17:36:40.2413083Z     0xfffffff00acb39f0: stp q1, q0, [x0, #0x60]
+2026-12-27T17:36:40.2413234Z     0xfffffff00acb39f4: ldp q0, q1, [x8]
+2026-12-27T17:36:40.2413356Z     0xfffffff00acb39f8: stp q0, q1, [x0]
+2026-12-27T17:36:40.2413521Z     0xfffffff00acb39fc: ldp q1, q0, [x8, #0x20]
+2026-12-27T17:36:40.2413685Z     0xfffffff00acb3a00: stp q1, q0, [x0, #0x20]
+2026-12-27T17:36:40.2413817Z     0xfffffff00acb3a04: add x8, x0, #0xb0
+2026-12-27T17:36:40.2413977Z     0xfffffff00acb3a08: str x20, [x0, #0xe0]
+2026-12-27T17:36:40.2414100Z     0xfffffff00acb3a0c: mov x9, #0x2400000000
+2026-12-27T17:36:40.2414257Z     0xfffffff00acb3a10: add x9, x0, x9
+2026-12-27T17:36:40.2414357Z     0xfffffff00acb3a14: lsr x9, x9, #6
+2026-12-27T17:36:40.2414572Z     0xfffffff00acb3a18: stp w9, w9, [x0]
+2026-12-27T17:36:40.2414735Z     0xfffffff00acb3a1c: stp x8, x8, [x0, #0xb0]
+2026-12-27T17:36:40.2414877Z     0xfffffff00acb3a20: adrp x9, #0xfffffff00b71d000
+2026-12-27T17:36:40.2415040Z     0xfffffff00acb3a24: add x9, x9, #0x378
+2026-12-27T17:36:40.2415166Z     0xfffffff00acb3a28: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2415360Z     0xfffffff00acb3a2c: ldr w8, [x8, #0x3a0]
+2026-12-27T17:36:40.2415482Z     0xfffffff00acb3a30: ldr w10, [x9], #0x10
+2026-12-27T17:36:40.2415639Z     0xfffffff00acb3a34: mov w11, #0x11000000
+2026-12-27T17:36:40.2415794Z === func 0xfffffff00acb3f80 ===
+2026-12-27T17:36:40.2415934Z     0xfffffff00acb3f80: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2416131Z     0xfffffff00acb3f84: add x29, sp, #0x40
+2026-12-27T17:36:40.2416343Z     0xfffffff00acb3f88: mov x19, x0
+2026-12-27T17:36:40.2416538Z     0xfffffff00acb3f8c: adrp x8, #0xfffffff00b741000
+2026-12-27T17:36:40.2416664Z     0xfffffff00acb3f90: ldr w9, [x8, #0xe14]
+2026-12-27T17:36:40.2416797Z     0xfffffff00acb3f94: add w9, w9, #1
+2026-12-27T17:36:40.2416986Z     0xfffffff00acb3f98: str w9, [x8, #0xe14]
+2026-12-27T17:36:40.2417108Z     0xfffffff00acb3f9c: ldr w8, [x0, #0x74]
+2026-12-27T17:36:40.2417324Z     0xfffffff00acb3fa0: mov w9, #0x30000
+2026-12-27T17:36:40.2417470Z     0xfffffff00acb3fa4: bics wzr, w9, w8
+2026-12-27T17:36:40.2417624Z     0xfffffff00acb3fa8: b.ne #0xfffffff00acb3fb8
+2026-12-27T17:36:40.2417766Z     0xfffffff00acb3fac: ldr w8, [x19, #0xa8]
+2026-12-27T17:36:40.2417930Z     0xfffffff00acb3fb0: tst w8, #0x380000
+2026-12-27T17:36:40.2418098Z     0xfffffff00acb3fb4: b.eq #0xfffffff00acb3fd4
+2026-12-27T17:36:40.2418213Z     0xfffffff00acb3fb8: mov x0, x19
+2026-12-27T17:36:40.2418348Z     0xfffffff00acb3fbc: mov w1, #0
+2026-12-27T17:36:40.2418481Z     0xfffffff00acb3fc0: mov x2, #0
+2026-12-27T17:36:40.2418642Z     0xfffffff00acb3fc4: mov w3, #0
+2026-12-27T17:36:40.2418752Z     0xfffffff00acb3fc8: mov w4, #0
+2026-12-27T17:36:40.2418943Z     0xfffffff00acb3fcc: bl #0xfffffff00acb6de8
+2026-12-27T17:36:40.2419080Z     0xfffffff00acb3fd0: ldr w8, [x19, #0xa8]
+2026-12-27T17:36:40.2419223Z     0xfffffff00acb3fd4: ldr x20, [x19, #0x50]
+2026-12-27T17:36:40.2419424Z     0xfffffff00acb3fd8: tbz w8, #8, #0xfffffff00acb4010
+2026-12-27T17:36:40.2419562Z     0xfffffff00acb3fdc: cbz x20, #0xfffffff00acb4010
+2026-12-27T17:36:40.2419716Z     0xfffffff00acb3fe0: ldr x8, [x20, #8]
+2026-12-27T17:36:40.2419859Z     0xfffffff00acb3fe4: adrp x9, #0xfffffff007dea000
+2026-12-27T17:36:40.2420025Z     0xfffffff00acb3fe8: add x9, x9, #0x110
+2026-12-27T17:36:40.2420190Z     0xfffffff00acb3fec: cmp x8, x9
+2026-12-27T17:36:40.2420323Z     0xfffffff00acb3ff0: b.ne #0xfffffff00acb4010
+2026-12-27T17:36:40.2420506Z     0xfffffff00acb3ff4: ldr w8, [x19, #0x2c]
+2026-12-27T17:36:40.2420621Z     0xfffffff00acb3ff8: neg w9, w8
+2026-12-27T17:36:40.2420862Z     0xfffffff00acb3ffc: adrp x10, #0xfffffff00b790000
+2026-12-27T17:36:40.2420999Z     0xfffffff00acb4000: add x10, x10, #0x900
+2026-12-27T17:36:40.2421157Z     0xfffffff00acb4004: ldadd w9, w9, [x10]
+2026-12-27T17:36:40.2421309Z     0xfffffff00acb4008: cmp w9, w8
+2026-12-27T17:36:40.2421441Z     0xfffffff00acb400c: b.lo #0xfffffff00acb43b0
+2026-12-27T17:36:40.2421606Z     0xfffffff00acb4010: str xzr, [x19, #0x50]
+2026-12-27T17:36:40.2421739Z     0xfffffff00acb4014: ldr w8, [x19, #0x28]
+2026-12-27T17:36:40.2421937Z     0xfffffff00acb4018: cbz w8, #0xfffffff00acb4388
+2026-12-27T17:36:40.2422058Z     0xfffffff00acb401c: subs w8, w8, #1
+2026-12-27T17:36:40.2422212Z === func 0xfffffff00acb4c88 ===
+2026-12-27T17:36:40.2422382Z     0xfffffff00acb4c88: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2422525Z     0xfffffff00acb4c8c: add x29, sp, #0x20
+2026-12-27T17:36:40.2424768Z     0xfffffff00acb4c90: mov x19, x2
+2026-12-27T17:36:40.2424910Z     0xfffffff00acb4c94: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2425070Z     0xfffffff00acb4c98: ldr x8, [x8, #0x330]
+2026-12-27T17:36:40.2425190Z     0xfffffff00acb4c9c: cbz x8, #0xfffffff00acb4d3c
+2026-12-27T17:36:40.2425389Z     0xfffffff00acb4ca0: eor x9, x1, x1, lsr #31
+2026-12-27T17:36:40.2425577Z     0xfffffff00acb4ca4: mov x10, #0xa185
+2026-12-27T17:36:40.2425719Z     0xfffffff00acb4ca8: movk x10, #0x728e, lsl #16
+2026-12-27T17:36:40.2425894Z     0xfffffff00acb4cac: movk x10, #0xd329, lsl #32
+2026-12-27T17:36:40.2426008Z     0xfffffff00acb4cb0: movk x10, #0x7fb5, lsl #48
+2026-12-27T17:36:40.2426282Z     0xfffffff00acb4cb4: mul x9, x9, x10
+2026-12-27T17:36:40.2426420Z     0xfffffff00acb4cb8: eor x9, x9, x9, lsr #27
+2026-12-27T17:36:40.2426603Z     0xfffffff00acb4cbc: mov x10, #0xd44d
+2026-12-27T17:36:40.2426770Z     0xfffffff00acb4cc0: movk x10, #0xbc2d, lsl #16
+2026-12-27T17:36:40.2426885Z     0xfffffff00acb4cc4: movk x10, #0xdef4, lsl #32
+2026-12-27T17:36:40.2427076Z     0xfffffff00acb4cc8: movk x10, #0x81da, lsl #48
+2026-12-27T17:36:40.2427226Z     0xfffffff00acb4ccc: mul x9, x9, x10
+2026-12-27T17:36:40.2427382Z     0xfffffff00acb4cd0: lsr x10, x9, #0x21
+2026-12-27T17:36:40.2427497Z     0xfffffff00acb4cd4: eor w9, w10, w9
+2026-12-27T17:36:40.2427658Z     0xfffffff00acb4cd8: adrp x10, #0xfffffff007de9000
+2026-12-27T17:36:40.2427846Z     0xfffffff00acb4cdc: ldr w10, [x10, #0x32c]
+2026-12-27T17:36:40.2428023Z     0xfffffff00acb4ce0: sub w10, w10, #1
+2026-12-27T17:36:40.2428173Z     0xfffffff00acb4ce4: and w9, w10, w9
+2026-12-27T17:36:40.2428296Z     0xfffffff00acb4ce8: add x0, x8, x9, lsl #5
+2026-12-27T17:36:40.2428433Z     0xfffffff00acb4cec: eor x16, x8, x0
+2026-12-27T17:36:40.2428659Z     0xfffffff00acb4cf0: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2428793Z     0xfffffff00acb4cf4: b.eq #0xfffffff00acb4cfc
+2026-12-27T17:36:40.2428959Z     0xfffffff00acb4cf8: movk x0, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2429081Z     0xfffffff00acb4cfc: mrs x20, tpidr_el1
+2026-12-27T17:36:40.2429226Z     0xfffffff00acb4d00: ldr w8, [x20, #0x1c0]
+2026-12-27T17:36:40.2429363Z     0xfffffff00acb4d04: add w8, w8, #1
+2026-12-27T17:36:40.2429533Z     0xfffffff00acb4d08: str w8, [x20, #0x1c0]
+2026-12-27T17:36:40.2429684Z     0xfffffff00acb4d0c: add x8, x0, #8
+2026-12-27T17:36:40.2429803Z     0xfffffff00acb4d10: mov w9, #0x1000000
+2026-12-27T17:36:40.2429942Z     0xfffffff00acb4d14: ldadda w9, w8, [x8]
+2026-12-27T17:36:40.2430109Z     0xfffffff00acb4d18: ubfx w9, w8, #0x10, #8
+2026-12-27T17:36:40.2430278Z     0xfffffff00acb4d1c: cmp w9, w8, lsr #24
+2026-12-27T17:36:40.2430408Z     0xfffffff00acb4d20: b.ne #0xfffffff00acb4d88
+2026-12-27T17:36:40.2430565Z     0xfffffff00acb4d24: ldr w8, [x20, #0x4f0]
+2026-12-27T17:36:40.2430699Z === func 0xfffffff00acb4dc8 ===
+2026-12-27T17:36:40.2430852Z     0xfffffff00acb4dc8: stp x29, x30, [sp, #0xb0]
+2026-12-27T17:36:40.2431023Z     0xfffffff00acb4dcc: add x29, sp, #0xb0
+2026-12-27T17:36:40.2431144Z     0xfffffff00acb4dd0: str w2, [sp, #0x4c]
+2026-12-27T17:36:40.2431297Z     0xfffffff00acb4dd4: str x1, [sp, #0x40]
+2026-12-27T17:36:40.2431516Z     0xfffffff00acb4dd8: adrp x8, #0xfffffff00b81b000
+2026-12-27T17:36:40.2431677Z     0xfffffff00acb4ddc: ldr x9, [x8, #0xaf8]
+2026-12-27T17:36:40.2431843Z     0xfffffff00acb4de0: add x9, x9, #1
+2026-12-27T17:36:40.2431963Z     0xfffffff00acb4de4: str x9, [x8, #0xaf8]
+2026-12-27T17:36:40.2432130Z     0xfffffff00acb4de8: cbz x0, #0xfffffff00acb5650
+2026-12-27T17:36:40.2432250Z     0xfffffff00acb4dec: mov x28, x0
+2026-12-27T17:36:40.2432406Z     0xfffffff00acb4df0: ldr x19, [x28, #0x48]!
+2026-12-27T17:36:40.2432558Z     0xfffffff00acb4df4: adrp x9, #0xfffffff00b81b000
+2026-12-27T17:36:40.2432714Z     0xfffffff00acb4df8: ldr x8, [x9, #0xb00]
+2026-12-27T17:36:40.2432864Z     0xfffffff00acb4dfc: add x8, x8, #1
+2026-12-27T17:36:40.2433008Z     0xfffffff00acb4e00: str x8, [x9, #0xb00]
+2026-12-27T17:36:40.2433178Z     0xfffffff00acb4e04: cbz x19, #0xfffffff00acb5650
+2026-12-27T17:36:40.2433328Z     0xfffffff00acb4e08: stur wzr, [x29, #-0x54]
+2026-12-27T17:36:40.2433492Z     0xfffffff00acb4e0c: mov x20, #0xffdc00000000
+2026-12-27T17:36:40.2433629Z     0xfffffff00acb4e10: movk x20, #0xffff, lsl #48
+2026-12-27T17:36:40.2433776Z     0xfffffff00acb4e14: mov w22, #1
+2026-12-27T17:36:40.2433935Z     0xfffffff00acb4e18: str x0, [sp, #0x50]
+2026-12-27T17:36:40.2434073Z     0xfffffff00acb4e1c: str x28, [sp, #0x38]
+2026-12-27T17:36:40.2434218Z     0xfffffff00acb4e20: mov x23, x0
+2026-12-27T17:36:40.2434338Z     0xfffffff00acb4e24: mov x24, x23
+2026-12-27T17:36:40.2434523Z     0xfffffff00acb4e28: b #0xfffffff00acb4e48
+2026-12-27T17:36:40.2434623Z     0xfffffff00acb4e2c: mov x28, x24
+2026-12-27T17:36:40.2434811Z     0xfffffff00acb4e30: ldr x19, [x28, #0x48]!
+2026-12-27T17:36:40.2434982Z     0xfffffff00acb4e34: adrp x9, #0xfffffff00b81b000
+2026-12-27T17:36:40.2435104Z     0xfffffff00acb4e38: ldr x8, [x9, #0xb00]
+2026-12-27T17:36:40.2435255Z     0xfffffff00acb4e3c: add x8, x8, #1
+2026-12-27T17:36:40.2435358Z     0xfffffff00acb4e40: str x8, [x9, #0xb00]
+2026-12-27T17:36:40.2435566Z     0xfffffff00acb4e44: cbz x19, #0xfffffff00acb561c
+2026-12-27T17:36:40.2435681Z     0xfffffff00acb4e48: mov x23, x24
+2026-12-27T17:36:40.2435830Z     0xfffffff00acb4e4c: mov x24, x19
+2026-12-27T17:36:40.2436015Z     0xfffffff00acb4e50: b #0xfffffff00acb4ed0
+2026-12-27T17:36:40.2436121Z     0xfffffff00acb4e54: ldr w8, [x24, #0x74]
+2026-12-27T17:36:40.2436395Z     0xfffffff00acb4e58: and w8, w8, #0xffff7fff
+2026-12-27T17:36:40.2436593Z     0xfffffff00acb4e5c: str w8, [x24, #0x74]
+2026-12-27T17:36:40.2436746Z     0xfffffff00acb4e60: add x0, x24, #8
+2026-12-27T17:36:40.2436874Z     0xfffffff00acb4e64: bl #0xfffffff00abd9bb4
+2026-12-27T17:36:40.2437013Z === func 0xfffffff00acb56ec ===
+2026-12-27T17:36:40.2437215Z     0xfffffff00acb56ec: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2437338Z     0xfffffff00acb56f0: add x29, sp, #0x40
+2026-12-27T17:36:40.2437507Z     0xfffffff00acb56f4: mov x19, x3
+2026-12-27T17:36:40.2437621Z     0xfffffff00acb56f8: mov x20, x1
+2026-12-27T17:36:40.2437781Z     0xfffffff00acb56fc: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2437922Z     0xfffffff00acb5700: ldr x8, [x8, #0x330]
+2026-12-27T17:36:40.2438111Z     0xfffffff00acb5704: cbz x8, #0xfffffff00acb57b8
+2026-12-27T17:36:40.2438273Z     0xfffffff00acb5708: eor x9, x2, x2, lsr #31
+2026-12-27T17:36:40.2438393Z     0xfffffff00acb570c: mov x10, #0xa185
+2026-12-27T17:36:40.2438544Z     0xfffffff00acb5710: movk x10, #0x728e, lsl #16
+2026-12-27T17:36:40.2438701Z     0xfffffff00acb5714: movk x10, #0xd329, lsl #32
+2026-12-27T17:36:40.2438884Z     0xfffffff00acb5718: movk x10, #0x7fb5, lsl #48
+2026-12-27T17:36:40.2439028Z     0xfffffff00acb571c: mul x9, x9, x10
+2026-12-27T17:36:40.2439191Z     0xfffffff00acb5720: eor x9, x9, x9, lsr #27
+2026-12-27T17:36:40.2439329Z     0xfffffff00acb5724: mov x10, #0xd44d
+2026-12-27T17:36:40.2439478Z     0xfffffff00acb5728: movk x10, #0xbc2d, lsl #16
+2026-12-27T17:36:40.2439658Z     0xfffffff00acb572c: movk x10, #0xdef4, lsl #32
+2026-12-27T17:36:40.2439787Z     0xfffffff00acb5730: movk x10, #0x81da, lsl #48
+2026-12-27T17:36:40.2439997Z     0xfffffff00acb5734: mul x9, x9, x10
+2026-12-27T17:36:40.2440117Z     0xfffffff00acb5738: lsr x10, x9, #0x21
+2026-12-27T17:36:40.2440271Z     0xfffffff00acb573c: eor w9, w10, w9
+2026-12-27T17:36:40.2440490Z     0xfffffff00acb5740: adrp x10, #0xfffffff007de9000
+2026-12-27T17:36:40.2440611Z     0xfffffff00acb5744: ldr w10, [x10, #0x32c]
+2026-12-27T17:36:40.2440772Z     0xfffffff00acb5748: sub w10, w10, #1
+2026-12-27T17:36:40.2440891Z     0xfffffff00acb574c: and w9, w10, w9
+2026-12-27T17:36:40.2441057Z     0xfffffff00acb5750: add x22, x8, x9, lsl #5
+2026-12-27T17:36:40.2441186Z     0xfffffff00acb5754: eor x16, x8, x22
+2026-12-27T17:36:40.2441354Z     0xfffffff00acb5758: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2441527Z     0xfffffff00acb575c: b.eq #0xfffffff00acb5764
+2026-12-27T17:36:40.2441658Z     0xfffffff00acb5760: movk x22, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2441818Z     0xfffffff00acb5764: mrs x21, tpidr_el1
+2026-12-27T17:36:40.2441981Z     0xfffffff00acb5768: ldr w8, [x21, #0x1c0]
+2026-12-27T17:36:40.2442134Z     0xfffffff00acb576c: add w8, w8, #1
+2026-12-27T17:36:40.2442260Z     0xfffffff00acb5770: str w8, [x21, #0x1c0]
+2026-12-27T17:36:40.2442413Z     0xfffffff00acb5774: add x8, x22, #8
+2026-12-27T17:36:40.2442572Z     0xfffffff00acb5778: mov w9, #0x1000000
+2026-12-27T17:36:40.2442712Z     0xfffffff00acb577c: ldadda w9, w8, [x8]
+2026-12-27T17:36:40.2442879Z     0xfffffff00acb5780: ubfx w9, w8, #0x10, #8
+2026-12-27T17:36:40.2443001Z     0xfffffff00acb5784: cmp w9, w8, lsr #24
+2026-12-27T17:36:40.2443153Z     0xfffffff00acb5788: mov x24, x0
+2026-12-27T17:36:40.2443252Z === func 0xfffffff00acb6b68 ===
+2026-12-27T17:36:40.2443481Z     0xfffffff00acb6b68: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2443641Z     0xfffffff00acb6b6c: add x29, sp, #0x30
+2026-12-27T17:36:40.2443785Z     0xfffffff00acb6b70: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2443943Z     0xfffffff00acb6b74: ldr w9, [x8, #0x42c]
+2026-12-27T17:36:40.2444043Z     0xfffffff00acb6b78: add w9, w9, #1
+2026-12-27T17:36:40.2444241Z     0xfffffff00acb6b7c: str w9, [x8, #0x42c]
+2026-12-27T17:36:40.2444362Z     0xfffffff00acb6b80: ldr x21, [x0, #0x58]
+2026-12-27T17:36:40.2444515Z     0xfffffff00acb6b84: ldr x24, [x0, #0x18]
+2026-12-27T17:36:40.2444670Z     0xfffffff00acb6b88: add x8, x24, x21
+2026-12-27T17:36:40.2444770Z     0xfffffff00acb6b8c: cmp x21, x8
+2026-12-27T17:36:40.2444993Z     0xfffffff00acb6b90: b.hs #0xfffffff00acb6c3c
+2026-12-27T17:36:40.2445159Z     0xfffffff00acb6b94: mov x19, x1
+2026-12-27T17:36:40.2445309Z     0xfffffff00acb6b98: mov x20, x0
+2026-12-27T17:36:40.2445453Z     0xfffffff00acb6b9c: adrp x22, #0xfffffff00b790000
+2026-12-27T17:36:40.2445587Z     0xfffffff00acb6ba0: mov x8, x21
+2026-12-27T17:36:40.2445779Z     0xfffffff00acb6ba4: b #0xfffffff00acb6bc0
+2026-12-27T17:36:40.2445912Z     0xfffffff00acb6ba8: add x8, x23, #4, lsl #12
+2026-12-27T17:36:40.2446077Z     0xfffffff00acb6bac: ldr x21, [x20, #0x58]
+2026-12-27T17:36:40.2446332Z     0xfffffff00acb6bb0: ldr x24, [x20, #0x18]
+2026-12-27T17:36:40.2446519Z     0xfffffff00acb6bb4: add x9, x24, x21
+2026-12-27T17:36:40.2446654Z     0xfffffff00acb6bb8: cmp x8, x9
+2026-12-27T17:36:40.2446838Z     0xfffffff00acb6bbc: b.hs #0xfffffff00acb6c3c
+2026-12-27T17:36:40.2447001Z     0xfffffff00acb6bc0: ldr x23, [x19, #0x60]
+2026-12-27T17:36:40.2447123Z     0xfffffff00acb6bc4: ldr x0, [x19, #0x50]
+2026-12-27T17:36:40.2447241Z     0xfffffff00acb6bc8: add x1, x23, x8
+2026-12-27T17:36:40.2573761Z     0xfffffff00acb6bcc: bl #0xfffffff00ac77130
+2026-12-27T17:36:40.2574098Z     0xfffffff00acb6bd0: cmn x0, #1
+2026-12-27T17:36:40.2574243Z     0xfffffff00acb6bd4: b.eq #0xfffffff00acb6c3c
+2026-12-27T17:36:40.2574351Z     0xfffffff00acb6bd8: sub x23, x0, x23
+2026-12-27T17:36:40.2574447Z     0xfffffff00acb6bdc: sub x21, x23, x21
+2026-12-27T17:36:40.2574542Z     0xfffffff00acb6be0: cmp x21, x24
+2026-12-27T17:36:40.2574655Z     0xfffffff00acb6be4: b.hs #0xfffffff00acb6c3c
+2026-12-27T17:36:40.2574746Z     0xfffffff00acb6be8: mov x0, x20
+2026-12-27T17:36:40.2574837Z     0xfffffff00acb6bec: mov x1, x21
+2026-12-27T17:36:40.2575195Z     0xfffffff00acb6bf0: bl #0xfffffff00acdc9a0
+2026-12-27T17:36:40.2575323Z     0xfffffff00acb6bf4: cbnz x0, #0xfffffff00acb6ba8
+2026-12-27T17:36:40.2575428Z     0xfffffff00acb6bf8: ldr x0, [x20, #0x50]
+2026-12-27T17:36:40.2575524Z     0xfffffff00acb6bfc: ldr x8, [x20, #0x60]
+2026-12-27T17:36:40.2575615Z     0xfffffff00acb6c00: add x1, x8, x21
+2026-12-27T17:36:40.2575729Z     0xfffffff00acb6c04: bl #0xfffffff00ac76c94
+2026-12-27T17:36:40.2575825Z === func 0xfffffff00acbc38c ===
+2026-12-27T17:36:40.2575939Z     0xfffffff00acbc38c: stp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2576043Z     0xfffffff00acbc390: add x29, sp, #0x10
+2026-12-27T17:36:40.2576166Z     0xfffffff00acbc394: adrp x8, #0xfffffff00b72f000
+2026-12-27T17:36:40.2576410Z     0xfffffff00acbc398: ldr w9, [x8, #0xed8]
+2026-12-27T17:36:40.2576508Z     0xfffffff00acbc39c: add w9, w9, #1
+2026-12-27T17:36:40.2576605Z     0xfffffff00acbc3a0: str w9, [x8, #0xed8]
+2026-12-27T17:36:40.2576725Z     0xfffffff00acbc3a4: adrp x8, #0xfffffff00b708000
+2026-12-27T17:36:40.2576821Z     0xfffffff00acbc3a8: ldr w2, [x8, #0x450]
+2026-12-27T17:36:40.2576946Z     0xfffffff00acbc3ac: adrp x16, #0xfffffff00abd5000
+2026-12-27T17:36:40.2577042Z     0xfffffff00acbc3b0: add x16, x16, #0xee8
+2026-12-27T17:36:40.2577142Z     0xfffffff00acbc3b4: paciza x16
+2026-12-27T17:36:40.2577233Z     0xfffffff00acbc3b8: mov x19, x0
+2026-12-27T17:36:40.2577325Z     0xfffffff00acbc3bc: mov x0, x16
+2026-12-27T17:36:40.2577410Z     0xfffffff00acbc3c0: mov w1, #0
+2026-12-27T17:36:40.2577500Z     0xfffffff00acbc3c4: mov w3, #0x3e8
+2026-12-27T17:36:40.2577604Z     0xfffffff00acbc3c8: bl #0xfffffff00abf639c
+2026-12-27T17:36:40.2577690Z     0xfffffff00acbc3cc: mov x0, #0
+2026-12-27T17:36:40.2577775Z     0xfffffff00acbc3d0: mov x1, #0
+2026-12-27T17:36:40.2577858Z     0xfffffff00acbc3d4: mov w2, #0
+2026-12-27T17:36:40.2577957Z     0xfffffff00acbc3d8: bl #0xfffffff00abf6f90
+2026-12-27T17:36:40.2578044Z     0xfffffff00acbc3dc: mov x0, x19
+2026-12-27T17:36:40.2578154Z     0xfffffff00acbc3e0: ldp x29, x30, [sp, #0x10]
+2026-12-27T17:36:40.2578264Z     0xfffffff00acbc3e4: ldp x20, x19, [sp], #0x20
+2026-12-27T17:36:40.2578356Z     0xfffffff00acbc3e8: autibsp 
+2026-12-27T17:36:40.2578452Z     0xfffffff00acbc3ec: add x0, x0, #8
+2026-12-27T17:36:40.2578558Z     0xfffffff00acbc3f0: b #0xfffffff00abd9578
+2026-12-27T17:36:40.2578645Z     0xfffffff00acbc3f4: pacibsp 
+2026-12-27T17:36:40.2578822Z     0xfffffff00acbc3f8: sub sp, sp, #0xb0
+2026-12-27T17:36:40.2579023Z     0xfffffff00acbc3fc: stp x28, x27, [sp, #0x50]
+2026-12-27T17:36:40.2579132Z     0xfffffff00acbc400: stp x26, x25, [sp, #0x60]
+2026-12-27T17:36:40.2579232Z     0xfffffff00acbc404: stp x24, x23, [sp, #0x70]
+2026-12-27T17:36:40.2579336Z     0xfffffff00acbc408: stp x22, x21, [sp, #0x80]
+2026-12-27T17:36:40.2579440Z     0xfffffff00acbc40c: stp x20, x19, [sp, #0x90]
+2026-12-27T17:36:40.2579539Z     0xfffffff00acbc410: stp x29, x30, [sp, #0xa0]
+2026-12-27T17:36:40.2579639Z     0xfffffff00acbc414: add x29, sp, #0xa0
+2026-12-27T17:36:40.2579731Z     0xfffffff00acbc418: mov x19, x6
+2026-12-27T17:36:40.2579826Z     0xfffffff00acbc41c: mov x20, x5
+2026-12-27T17:36:40.2579911Z     0xfffffff00acbc420: mov x21, x4
+2026-12-27T17:36:40.2580000Z     0xfffffff00acbc424: mov x27, x3
+2026-12-27T17:36:40.2580080Z     0xfffffff00acbc428: mov x24, x2
+2026-12-27T17:36:40.2580173Z === func 0xfffffff00acc2c90 ===
+2026-12-27T17:36:40.2580281Z     0xfffffff00acc2c90: stp x29, x30, [sp, #0x30]
+2026-12-27T17:36:40.2580373Z     0xfffffff00acc2c94: add x29, sp, #0x30
+2026-12-27T17:36:40.2580492Z     0xfffffff00acc2c98: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2580586Z     0xfffffff00acc2c9c: ldr w14, [x8, #0xf38]
+2026-12-27T17:36:40.2580706Z     0xfffffff00acc2ca0: adrp x19, #0xfffffff00b741000
+2026-12-27T17:36:40.2580803Z     0xfffffff00acc2ca4: ldr w10, [x19, #0xf54]
+2026-12-27T17:36:40.2580916Z     0xfffffff00acc2ca8: ubfiz x8, x10, #0xa, #0x20
+2026-12-27T17:36:40.2581033Z     0xfffffff00acc2cac: adrp x20, #0xfffffff00b741000
+2026-12-27T17:36:40.2581187Z     0xfffffff00acc2cb0: add x20, x20, #0xf58
+2026-12-27T17:36:40.2581295Z     0xfffffff00acc2cb4: sub x8, x8, x10, lsl #5
+2026-12-27T17:36:40.2581387Z     0xfffffff00acc2cb8: add x11, x20, x8
+2026-12-27T17:36:40.2581488Z     0xfffffff00acc2cbc: eor x16, x20, x11
+2026-12-27T17:36:40.2581628Z     0xfffffff00acc2cc0: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2581763Z     0xfffffff00acc2cc4: b.eq #0xfffffff00acc2ccc
+2026-12-27T17:36:40.2581876Z     0xfffffff00acc2cc8: movk x11, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2581993Z     0xfffffff00acc2ccc: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2582094Z     0xfffffff00acc2cd0: ldr w15, [x8, #0xf34]
+2026-12-27T17:36:40.2582192Z     0xfffffff00acc2cd4: stp x14, x15, [x11]
+2026-12-27T17:36:40.2582315Z     0xfffffff00acc2cd8: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2582414Z     0xfffffff00acc2cdc: ldr w17, [x8, #0xf3c]
+2026-12-27T17:36:40.2582535Z     0xfffffff00acc2ce0: adrp x8, #0xfffffff00b768000
+2026-12-27T17:36:40.2582638Z     0xfffffff00acc2ce4: ldr w8, [x8, #0x6f0]
+2026-12-27T17:36:40.2582746Z     0xfffffff00acc2ce8: stp x17, x8, [x11, #0x10]
+2026-12-27T17:36:40.2582865Z     0xfffffff00acc2cec: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2582957Z     0xfffffff00acc2cf0: ldr w0, [x8, #0xf30]
+2026-12-27T17:36:40.2583070Z     0xfffffff00acc2cf4: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2583167Z     0xfffffff00acc2cf8: ldr w8, [x8, #0xf40]
+2026-12-27T17:36:40.2583274Z     0xfffffff00acc2cfc: stp x0, x8, [x11, #0x48]
+2026-12-27T17:36:40.2583387Z     0xfffffff00acc2d00: adrp x8, #0xfffffff00b81b000
+2026-12-27T17:36:40.2583476Z     0xfffffff00acc2d04: ldr w8, [x8, #0x5ac]
+2026-12-27T17:36:40.2583572Z     0xfffffff00acc2d08: str x8, [x11, #0x58]
+2026-12-27T17:36:40.2583684Z     0xfffffff00acc2d0c: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2583784Z     0xfffffff00acc2d10: ldr w8, [x8, #0xb8c]
+2026-12-27T17:36:40.2583878Z     0xfffffff00acc2d14: str x8, [x11, #0xa0]
+2026-12-27T17:36:40.2583997Z     0xfffffff00acc2d18: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2584095Z     0xfffffff00acc2d1c: ldr x8, [x8, #0xbc0]
+2026-12-27T17:36:40.2584191Z     0xfffffff00acc2d20: str x8, [x11, #0xa8]
+2026-12-27T17:36:40.2584307Z     0xfffffff00acc2d24: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2584399Z     0xfffffff00acc2d28: ldr w8, [x8, #0xb7c]
+2026-12-27T17:36:40.2584515Z     0xfffffff00acc2d2c: adrp x9, #0xfffffff00b790000
+2026-12-27T17:36:40.2584669Z === func 0xfffffff00acc4c98 ===
+2026-12-27T17:36:40.2584783Z     0xfffffff00acc4c98: stp x29, x30, [sp, #0x50]
+2026-12-27T17:36:40.2584879Z     0xfffffff00acc4c9c: add x29, sp, #0x50
+2026-12-27T17:36:40.2584975Z     0xfffffff00acc4ca0: mov x19, x0
+2026-12-27T17:36:40.2585097Z     0xfffffff00acc4ca4: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2585189Z     0xfffffff00acc4ca8: ldr w8, [x8, #0xf38]
+2026-12-27T17:36:40.2585313Z     0xfffffff00acc4cac: adrp x22, #0xfffffff00b790000
+2026-12-27T17:36:40.2585413Z     0xfffffff00acc4cb0: ldr w9, [x22, #0xf3c]
+2026-12-27T17:36:40.2585531Z     0xfffffff00acc4cb4: adrp x23, #0xfffffff00b790000
+2026-12-27T17:36:40.2585625Z     0xfffffff00acc4cb8: ldr w10, [x23, #0xf34]
+2026-12-27T17:36:40.2585719Z     0xfffffff00acc4cbc: add w8, w9, w8
+2026-12-27T17:36:40.2585814Z     0xfffffff00acc4cc0: add w8, w8, w10
+2026-12-27T17:36:40.2585900Z     0xfffffff00acc4cc4: lsr w8, w8, #1
+2026-12-27T17:36:40.2586018Z     0xfffffff00acc4cc8: adrp x24, #0xfffffff00b744000
+2026-12-27T17:36:40.2586116Z     0xfffffff00acc4ccc: str w8, [x24, #0x5d8]
+2026-12-27T17:36:40.2586390Z     0xfffffff00acc4cd0: cbz w0, #0xfffffff00acc4db4
+2026-12-27T17:36:40.2586648Z     0xfffffff00acc4cd4: adrp x25, #0xfffffff007de9000
+2026-12-27T17:36:40.2586767Z     0xfffffff00acc4cd8: adrp x26, #0xfffffff00b790000
+2026-12-27T17:36:40.2586883Z     0xfffffff00acc4cdc: adrp x27, #0xfffffff00b790000
+2026-12-27T17:36:40.2586992Z     0xfffffff00acc4ce0: adrp x28, #0xfffffff00b768000
+2026-12-27T17:36:40.2587101Z     0xfffffff00acc4ce4: mov x20, #0xffdc00000000
+2026-12-27T17:36:40.2587208Z     0xfffffff00acc4ce8: movk x20, #0xffff, lsl #48
+2026-12-27T17:36:40.2587385Z     0xfffffff00acc4cec: b #0xfffffff00acc4d1c
+2026-12-27T17:36:40.2587476Z     0xfffffff00acc4cf0: ldr w0, [x21, #0x3c]
+2026-12-27T17:36:40.2587573Z     0xfffffff00acc4cf4: mov w1, #0x40
+2026-12-27T17:36:40.2587669Z     0xfffffff00acc4cf8: mov w2, #0x20
+2026-12-27T17:36:40.2587754Z     0xfffffff00acc4cfc: mov x3, #0
+2026-12-27T17:36:40.2587843Z     0xfffffff00acc4d00: mov x4, #0
+2026-12-27T17:36:40.2587943Z     0xfffffff00acc4d04: bl #0xfffffff00ad2a838
+2026-12-27T17:36:40.2588035Z     0xfffffff00acc4d08: sub w19, w19, #1
+2026-12-27T17:36:40.2588118Z     0xfffffff00acc4d0c: mov x0, x21
+2026-12-27T17:36:40.2588211Z     0xfffffff00acc4d10: mov w1, #0
+2026-12-27T17:36:40.2588313Z     0xfffffff00acc4d14: bl #0xfffffff00acdadb4
+2026-12-27T17:36:40.2588472Z     0xfffffff00acc4d18: cbz w19, #0xfffffff00acc4db4
+2026-12-27T17:36:40.2588574Z     0xfffffff00acc4d1c: ldr w8, [x22, #0xf3c]
+2026-12-27T17:36:40.2588667Z     0xfffffff00acc4d20: ldr w9, [x23, #0xf34]
+2026-12-27T17:36:40.2588772Z     0xfffffff00acc4d24: ldr w10, [x24, #0x5d8]
+2026-12-27T17:36:40.2588858Z     0xfffffff00acc4d28: add w8, w9, w8
+2026-12-27T17:36:40.2588948Z     0xfffffff00acc4d2c: cmp w8, w10
+2026-12-27T17:36:40.2589050Z     0xfffffff00acc4d30: b.hs #0xfffffff00acc4db4
+2026-12-27T17:36:40.2589146Z     0xfffffff00acc4d34: mrs x8, tpidr_el1
+2026-12-27T17:36:40.2589239Z === func 0xfffffff00acc8094 ===
+2026-12-27T17:36:40.2589343Z     0xfffffff00acc8094: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2589439Z     0xfffffff00acc8098: add x29, sp, #0x20
+2026-12-27T17:36:40.2589523Z     0xfffffff00acc809c: mov x19, x1
+2026-12-27T17:36:40.2589645Z     0xfffffff00acc80a0: adrp x22, #0xfffffff00b789000
+2026-12-27T17:36:40.2589741Z     0xfffffff00acc80a4: ldr w21, [x22, #0xef8]
+2026-12-27T17:36:40.2589836Z     0xfffffff00acc80a8: ldr w8, [x1]
+2026-12-27T17:36:40.2589951Z     0xfffffff00acc80ac: cbz w0, #0xfffffff00acc8124
+2026-12-27T17:36:40.2590040Z     0xfffffff00acc80b0: subs w9, w8, #4
+2026-12-27T17:36:40.2590155Z     0xfffffff00acc80b4: b.hs #0xfffffff00acc813c
+2026-12-27T17:36:40.2590239Z     0xfffffff00acc80b8: cmp w21, w8
+2026-12-27T17:36:40.2590345Z     0xfffffff00acc80bc: b.ne #0xfffffff00acc8130
+2026-12-27T17:36:40.2590458Z     0xfffffff00acc80c0: adrp x20, #0xfffffff00b790000
+2026-12-27T17:36:40.2590558Z     0xfffffff00acc80c4: add x20, x20, #0x4ac
+2026-12-27T17:36:40.2590733Z     0xfffffff00acc80c8: b #0xfffffff00acc80dc
+2026-12-27T17:36:40.2590829Z     0xfffffff00acc80cc: ldr w21, [x22, #0xef8]
+2026-12-27T17:36:40.2590924Z     0xfffffff00acc80d0: ldr w8, [x19]
+2026-12-27T17:36:40.2591008Z     0xfffffff00acc80d4: cmp w21, w8
+2026-12-27T17:36:40.2591115Z     0xfffffff00acc80d8: b.ne #0xfffffff00acc8130
+2026-12-27T17:36:40.2591196Z     0xfffffff00acc80dc: mov x0, x20
+2026-12-27T17:36:40.2591286Z     0xfffffff00acc80e0: mov w1, #1
+2026-12-27T17:36:40.2591386Z     0xfffffff00acc80e4: bl #0xfffffff00abf61f0
+2026-12-27T17:36:40.2591486Z     0xfffffff00acc80e8: cmn w0, #1
+2026-12-27T17:36:40.2591603Z     0xfffffff00acc80ec: b.eq #0xfffffff00acc80f8
+2026-12-27T17:36:40.2591717Z     0xfffffff00acc80f0: cbnz w0, #0xfffffff00acc810c
+2026-12-27T17:36:40.2591817Z     0xfffffff00acc80f4: b #0xfffffff00acc80cc
+2026-12-27T17:36:40.2591898Z     0xfffffff00acc80f8: mov x0, #0
+2026-12-27T17:36:40.2591987Z     0xfffffff00acc80fc: mov x1, #0
+2026-12-27T17:36:40.2592070Z     0xfffffff00acc8100: mov w2, #0
+2026-12-27T17:36:40.2592181Z     0xfffffff00acc8104: bl #0xfffffff00abf6f90
+2026-12-27T17:36:40.2592294Z     0xfffffff00acc8108: cbz w0, #0xfffffff00acc80cc
+2026-12-27T17:36:40.2592380Z     0xfffffff00acc810c: cmp w0, #2
+2026-12-27T17:36:40.2592484Z     0xfffffff00acc8110: b.ne #0xfffffff00acc80d0
+2026-12-27T17:36:40.2592570Z     0xfffffff00acc8114: mov w0, #0xe
+2026-12-27T17:36:40.2592676Z     0xfffffff00acc8118: b #0xfffffff00acc8208
+2026-12-27T17:36:40.2592763Z     0xfffffff00acc811c: mov w0, #4
+2026-12-27T17:36:40.2592860Z     0xfffffff00acc8120: ret 
+2026-12-27T17:36:40.2592949Z === func 0xfffffff00acc895c ===
+2026-12-27T17:36:40.2593111Z     0xfffffff00acc895c: stp x29, x30, [sp, #0x80]
+2026-12-27T17:36:40.2593210Z     0xfffffff00acc8960: add x29, sp, #0x80
+2026-12-27T17:36:40.2593306Z     0xfffffff00acc8964: str x0, [sp, #0x20]
+2026-12-27T17:36:40.2593399Z     0xfffffff00acc8968: ldr x27, [x0]
+2026-12-27T17:36:40.2593513Z     0xfffffff00acc896c: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2593617Z     0xfffffff00acc8970: ldr w8, [x8, #0xd20]
+2026-12-27T17:36:40.2593702Z     0xfffffff00acc8974: cmp w8, #1
+2026-12-27T17:36:40.2593808Z     0xfffffff00acc8978: b.ne #0xfffffff00acc898c
+2026-12-27T17:36:40.2593904Z     0xfffffff00acc897c: mrs x8, tpidr_el1
+2026-12-27T17:36:40.2593996Z     0xfffffff00acc8980: ldrh w9, [x8, #0xc8]
+2026-12-27T17:36:40.2594104Z     0xfffffff00acc8984: and w9, w9, #0xfffffffb
+2026-12-27T17:36:40.2594194Z     0xfffffff00acc8988: strh w9, [x8, #0xc8]
+2026-12-27T17:36:40.2594284Z     0xfffffff00acc898c: mov x26, #2
+2026-12-27T17:36:40.2594392Z     0xfffffff00acc8990: movk x26, #0xffdc, lsl #32
+2026-12-27T17:36:40.2594509Z     0xfffffff00acc8994: movk x26, #0xffff, lsl #48
+2026-12-27T17:36:40.2594608Z     0xfffffff00acc8998: ldr x8, [sp, #0x20]
+2026-12-27T17:36:40.2594696Z     0xfffffff00acc899c: add x9, x8, #0x38
+2026-12-27T17:36:40.2594781Z     0xfffffff00acc89a0: mov w8, #3
+2026-12-27T17:36:40.2594874Z     0xfffffff00acc89a4: str x9, [sp, #0x18]
+2026-12-27T17:36:40.2594973Z     0xfffffff00acc89a8: ldeora w8, w8, [x9]
+2026-12-27T17:36:40.2595069Z     0xfffffff00acc89ac: mov x8, #0x2400000000
+2026-12-27T17:36:40.2595161Z     0xfffffff00acc89b0: add x8, x27, x8
+2026-12-27T17:36:40.2595254Z     0xfffffff00acc89b4: lsr x22, x8, #6
+2026-12-27T17:36:40.2595350Z     0xfffffff00acc89b8: mrs x21, tpidr_el1
+2026-12-27T17:36:40.2595470Z     0xfffffff00acc89bc: adrp x19, #0xfffffff00b768000
+2026-12-27T17:36:40.2595564Z     0xfffffff00acc89c0: add x19, x19, #0xec8
+2026-12-27T17:36:40.2595661Z     0xfffffff00acc89c4: sub x20, x26, #2
+2026-12-27T17:36:40.2595762Z     0xfffffff00acc89c8: b #0xfffffff00acc8a0c
+2026-12-27T17:36:40.2595867Z     0xfffffff00acc89cc: ldr w8, [x27, #0x10]
+2026-12-27T17:36:40.2595969Z     0xfffffff00acc89d0: and w8, w8, #0xfffffffe
+2026-12-27T17:36:40.2596069Z     0xfffffff00acc89d4: str w8, [x27, #0x10]
+2026-12-27T17:36:40.2596270Z     0xfffffff00acc89d8: ldr w8, [x21, #0x4f0]
+2026-12-27T17:36:40.2596371Z     0xfffffff00acc89dc: mov x2, x8
+2026-12-27T17:36:40.2596535Z     0xfffffff00acc89e0: casl w2, wzr, [x19]
+2026-12-27T17:36:40.2596622Z     0xfffffff00acc89e4: cmp w2, w8
+2026-12-27T17:36:40.2596737Z     0xfffffff00acc89e8: b.ne #0xfffffff00acc8e5c
+2026-12-27T17:36:40.2596852Z     0xfffffff00acc89ec: adrp x16, #0xfffffff00acc8000
+2026-12-27T17:36:40.2596950Z     0xfffffff00acc89f0: add x16, x16, #0x940
+2026-12-27T17:36:40.2597042Z     0xfffffff00acc89f4: mov x17, #0xd507
+2026-12-27T17:36:40.2597136Z     0xfffffff00acc89f8: pacia x16, x17
+2026-12-27T17:36:40.2597225Z === func 0xfffffff00acc8eec ===
+2026-12-27T17:36:40.2597331Z     0xfffffff00acc8eec: stp x29, x30, [sp, #0x50]
+2026-12-27T17:36:40.2597431Z     0xfffffff00acc8ef0: add x29, sp, #0x50
+2026-12-27T17:36:40.2597544Z     0xfffffff00acc8ef4: adrp x8, #0xfffffff00b768000
+2026-12-27T17:36:40.2597671Z     0xfffffff00acc8ef8: ldr w22, [x8, #0xff0]
+2026-12-27T17:36:40.2597806Z     0xfffffff00acc8efc: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2597904Z     0xfffffff00acc8f00: ldrb w8, [x8, #0x33b]
+2026-12-27T17:36:40.2598005Z     0xfffffff00acc8f04: tst w8, #1
+2026-12-27T17:36:40.2598089Z     0xfffffff00acc8f08: mov w8, #1
+2026-12-27T17:36:40.2598185Z     0xfffffff00acc8f0c: cinc w8, w8, ne
+2026-12-27T17:36:40.2598300Z     0xfffffff00acc8f10: adrp x19, #0xfffffff00b790000
+2026-12-27T17:36:40.2598396Z     0xfffffff00acc8f14: add x19, x19, #0x4b4
+2026-12-27T17:36:40.2598485Z     0xfffffff00acc8f18: str w8, [x19]
+2026-12-27T17:36:40.2598604Z     0xfffffff00acc8f1c: adrp x21, #0xfffffff007e8a000
+2026-12-27T17:36:40.2598701Z     0xfffffff00acc8f20: ldr x8, [x21, #0xc30]
+2026-12-27T17:36:40.2598813Z     0xfffffff00acc8f24: adrp x1, #0xfffffff00705d000
+2026-12-27T17:36:40.2598977Z     0xfffffff00acc8f28: add x1, x1, #0x9cd
+2026-12-27T17:36:40.2599066Z     0xfffffff00acc8f2c: add x0, x8, #0x6c
+2026-12-27T17:36:40.2599158Z     0xfffffff00acc8f30: mov x2, x19
+2026-12-27T17:36:40.2599241Z     0xfffffff00acc8f34: mov w3, #4
+2026-12-27T17:36:40.2599330Z     0xfffffff00acc8f38: mov w4, #0
+2026-12-27T17:36:40.2599445Z     0xfffffff00acc8f3c: bl #0xfffffff00b3cf4e4
+2026-12-27T17:36:40.2599534Z     0xfffffff00acc8f40: ldr w8, [x19]
+2026-12-27T17:36:40.2599657Z     0xfffffff00acc8f44: adrp x20, #0xfffffff00b790000
+2026-12-27T17:36:40.2599743Z     0xfffffff00acc8f48: cmp w8, w22
+2026-12-27T17:36:40.2599857Z     0xfffffff00acc8f4c: b.lt #0xfffffff00acc8f58
+2026-12-27T17:36:40.2599943Z     0xfffffff00acc8f50: sub w8, w22, #1
+2026-12-27T17:36:40.2600041Z     0xfffffff00acc8f54: str w8, [x20, #0x4b4]
+2026-12-27T17:36:40.2600124Z     0xfffffff00acc8f58: cmp w8, #1
+2026-12-27T17:36:40.2600223Z     0xfffffff00acc8f5c: b.lt #0xfffffff00acc8f70
+2026-12-27T17:36:40.2600314Z     0xfffffff00acc8f60: cmp w8, #9
+2026-12-27T17:36:40.2600416Z     0xfffffff00acc8f64: b.lo #0xfffffff00acc8f78
+2026-12-27T17:36:40.2600506Z     0xfffffff00acc8f68: mov w8, #8
+2026-12-27T17:36:40.2600604Z     0xfffffff00acc8f6c: b #0xfffffff00acc8f74
+2026-12-27T17:36:40.2600694Z     0xfffffff00acc8f70: mov w8, #1
+2026-12-27T17:36:40.2600784Z     0xfffffff00acc8f74: str w8, [x20, #0x4b4]
+2026-12-27T17:36:40.2600875Z     0xfffffff00acc8f78: lsl w8, w8, #9
+2026-12-27T17:36:40.2600990Z     0xfffffff00acc8f7c: adrp x2, #0xfffffff00b741000
+2026-12-27T17:36:40.2601078Z     0xfffffff00acc8f80: add x2, x2, #0xf0c
+2026-12-27T17:36:40.2601166Z     0xfffffff00acc8f84: str w8, [x2]
+2026-12-27T17:36:40.2601260Z     0xfffffff00acc8f88: ldr x8, [x21, #0xc30]
+2026-12-27T17:36:40.2601350Z === func 0xfffffff00accb5dc ===
+2026-12-27T17:36:40.2601455Z     0xfffffff00accb5dc: stp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2601551Z     0xfffffff00accb5e0: add x29, sp, #0x20
+2026-12-27T17:36:40.2601667Z     0xfffffff00accb5e4: adrp x8, #0xfffffff007de9000
+2026-12-27T17:36:40.2601785Z     0xfffffff00accb5e8: ldr w21, [x8, #0x350]
+2026-12-27T17:36:40.2601911Z     0xfffffff00accb5ec: cbz w21, #0xfffffff00accb650
+2026-12-27T17:36:40.2602019Z     0xfffffff00accb5f0: mov x19, x1
+2026-12-27T17:36:40.2602124Z     0xfffffff00accb5f4: mov x20, x0
+2026-12-27T17:36:40.2602212Z     0xfffffff00accb5f8: add x0, x0, #8
+2026-12-27T17:36:40.2602392Z     0xfffffff00accb5fc: bl #0xfffffff00abd9bb4
+2026-12-27T17:36:40.2602487Z     0xfffffff00accb600: lsr w19, w19, #0xe
+2026-12-27T17:36:40.2602597Z     0xfffffff00accb604: adrp x8, #0xfffffff00b790000
+2026-12-27T17:36:40.2602695Z     0xfffffff00accb608: add x8, x8, #0xaf0
+2026-12-27T17:36:40.2602780Z     0xfffffff00accb60c: mov w9, #1
+2026-12-27T17:36:40.2602876Z     0xfffffff00accb610: ldadd x9, x8, [x8]
+2026-12-27T17:36:40.2602990Z     0xfffffff00accb614: adrp x22, #0xfffffff00b741000
+2026-12-27T17:36:40.2603089Z     0xfffffff00accb618: add x22, x22, #0xec0
+2026-12-27T17:36:40.2603191Z     0xfffffff00accb61c: ldadd w19, w8, [x22]
+2026-12-27T17:36:40.2603280Z     0xfffffff00accb620: cmp w21, #0
+2026-12-27T17:36:40.2603376Z     0xfffffff00accb624: cneg w0, w21, mi
+2026-12-27T17:36:40.2603463Z     0xfffffff00accb628: mov w1, #0x3e8
+2026-12-27T17:36:40.2603571Z     0xfffffff00accb62c: bl #0xfffffff00ab867c4
+2026-12-27T17:36:40.2603655Z     0xfffffff00accb630: neg w8, w19
+2026-12-27T17:36:40.2603757Z     0xfffffff00accb634: ldadd w8, w8, [x22]
+2026-12-27T17:36:40.2603840Z     0xfffffff00accb638: mov x0, x20
+2026-12-27T17:36:40.2603952Z     0xfffffff00accb63c: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2604063Z     0xfffffff00accb640: ldp x20, x19, [sp, #0x10]
+2026-12-27T17:36:40.2604168Z     0xfffffff00accb644: ldp x22, x21, [sp], #0x30
+2026-12-27T17:36:40.2604263Z     0xfffffff00accb648: autibsp 
+2026-12-27T17:36:40.2604360Z     0xfffffff00accb64c: b #0xfffffff00acb6c80
+2026-12-27T17:36:40.2604466Z     0xfffffff00accb650: ldp x29, x30, [sp, #0x20]
+2026-12-27T17:36:40.2604566Z     0xfffffff00accb654: ldp x20, x19, [sp, #0x10]
+2026-12-27T17:36:40.2604727Z     0xfffffff00accb658: ldp x22, x21, [sp], #0x30
+2026-12-27T17:36:40.2604826Z     0xfffffff00accb65c: retab 
+2026-12-27T17:36:40.2604916Z     0xfffffff00accb660: pacibsp 
+2026-12-27T17:36:40.2605028Z     0xfffffff00accb664: stp x26, x25, [sp, #-0x50]!
+2026-12-27T17:36:40.2605125Z     0xfffffff00accb668: stp x24, x23, [sp, #0x10]
+2026-12-27T17:36:40.2605233Z     0xfffffff00accb66c: stp x22, x21, [sp, #0x20]
+2026-12-27T17:36:40.2605331Z     0xfffffff00accb670: stp x20, x19, [sp, #0x30]
+2026-12-27T17:36:40.2605437Z     0xfffffff00accb674: stp x29, x30, [sp, #0x40]
+2026-12-27T17:36:40.2605533Z     0xfffffff00accb678: add x29, sp, #0x40
+2026-12-27T17:36:40.2605620Z === func 0xfffffff00acd0e54 ===
+2026-12-27T17:36:40.2605727Z     0xfffffff00acd0e54: stp x29, x30, [sp, #0x70]
+2026-12-27T17:36:40.2605820Z     0xfffffff00acd0e58: add x29, sp, #0x70
+2026-12-27T17:36:40.2605913Z     0xfffffff00acd0e5c: mov x19, x0
+2026-12-27T17:36:40.2606028Z     0xfffffff00acd0e60: adrp x26, #0xfffffff00b744000
+2026-12-27T17:36:40.2606134Z     0xfffffff00acd0e64: ldr w8, [x26, #0x550]
+2026-12-27T17:36:40.2606500Z     0xfffffff00acd0e68: adrp x25, #0xfffffff00b744000
+2026-12-27T17:36:40.2606630Z     0xfffffff00acd0e6c: cbz w8, #0xfffffff00acd0ed4
+2026-12-27T17:36:40.2606737Z     0xfffffff00acd0e70: ldr x9, [x25, #0x558]
+2026-12-27T17:36:40.2606836Z     0xfffffff00acd0e74: mov w10, #0xc
+2026-12-27T17:36:40.2606938Z     0xfffffff00acd0e78: umull x10, w8, w10
+2026-12-27T17:36:40.2607031Z     0xfffffff00acd0e7c: add x11, x9, x10
+2026-12-27T17:36:40.2607130Z     0xfffffff00acd0e80: eor x16, x9, x11
+2026-12-27T17:36:40.2607239Z     0xfffffff00acd0e84: tst x16, #-0x40000000000000
+2026-12-27T17:36:40.2607354Z     0xfffffff00acd0e88: b.eq #0xfffffff00acd0e90
+2026-12-27T17:36:40.2607471Z     0xfffffff00acd0e8c: movk x11, #0xc8a2, lsl #48
+2026-12-27T17:36:40.2607562Z     0xfffffff00acd0e90: ldr w9, [x11, #8]
+2026-12-27T17:36:40.2607671Z     0xfffffff00acd0e94: str w9, [x26, #0x550]
+2026-12-27T17:36:40.2607790Z     0xfffffff00acd0e98: adrp x9, #0xfffffff00b768000
+2026-12-27T17:36:40.2607900Z     0xfffffff00acd0e9c: ldr w10, [x9, #0x6c8]
+2026-12-27T17:36:40.2608019Z     0xfffffff00acd0ea0: adrp x11, #0xfffffff00b746000
+2026-12-27T17:36:40.2608119Z     0xfffffff00acd0ea4: add x11, x11, #0x6fc
+2026-12-27T17:36:40.2608214Z     0xfffffff00acd0ea8: ldr w12, [x11]
+2026-12-27T17:36:40.2608376Z     0xfffffff00acd0eac: add w12, w12, w10
+2026-12-27T17:36:40.2608468Z     0xfffffff00acd0eb0: str w12, [x11]
+2026-12-27T17:36:40.2608563Z     0xfffffff00acd0eb4: ldr w12, [x11, #0x98]
+2026-12-27T17:36:40.2608676Z     0xfffffff00acd0eb8: add w10, w12, w10
+2026-12-27T17:36:40.2608771Z     0xfffffff00acd0ebc: str w10, [x11, #0x98]
+2026-12-27T17:36:40.2608874Z     0xfffffff00acd0ec0: str wzr, [x9, #0x6c8]
+2026-12-27T17:36:40.2608975Z     0xfffffff00acd0ec4: ldr w9, [x19, #0x90]
+2026-12-27T17:36:40.2609084Z     0xfffffff00acd0ec8: cbz w9, #0xfffffff00acd1174
+2026-12-27T17:36:40.2609187Z     0xfffffff00acd0ecc: ldr w10, [x19, #0xc]
+2026-12-27T17:36:40.2609288Z     0xfffffff00acd0ed0: b #0xfffffff00acd1178
+2026-12-27T17:36:40.2609412Z     0xfffffff00acd0ed4: adrp x8, #0xfffffff00b744000
+2026-12-27T17:36:40.2609505Z     0xfffffff00acd0ed8: add x8, x8, #0x558
+2026-12-27T17:36:40.2609608Z     0xfffffff00acd0edc: lsr x8, x8, #4
+2026-12-27T17:36:40.2609708Z     0xfffffff00acd0ee0: mov w9, #0xacdb
+2026-12-27T17:36:40.2609815Z     0xfffffff00acd0ee4: movk w9, #0x5052, lsl #16
+2026-12-27T17:36:40.2609909Z     0xfffffff00acd0ee8: mul w8, w8, w9
+2026-12-27T17:36:40.2609995Z     0xfffffff00acd0eec: rev w9, w8
+2026-12-27T17:36:40.2610092Z     0xfffffff00acd0ef0: eor w8, w9, w8
+2026-12-27T17:36:40.2610180Z === func 0xfffffff00acd85f4 ===
+2026-12-27T17:36:40.2610294Z     0xfffffff00acd85f4: stp x29, x30, [sp, #0x80]
+2026-12-27T17:36:40.2610396Z     0xfffffff00acd85f8: add x29, sp, #0x80
+2026-12-27T17:36:40.2610484Z     0xfffffff00acd85fc: cmn x0, #8
+2026-12-27T17:36:40.2610594Z     0xfffffff00acd8600: b.hs #0xfffffff00acd87a4
+2026-12-27T17:36:40.2610772Z     0xfffffff00acd8604: adrp x8, #0xfffffff00b768000
+2026-12-27T17:36:40.2610876Z     0xfffffff00acd8608: ldr x9, [x8, #0xcd8]
+2026-12-27T17:36:40.2610993Z     0xfffffff00acd860c: adrp x10, #0xfffffff00b768000
+2026-12-27T17:36:40.2611101Z     0xfffffff00acd8610: ldr x11, [x10, #0xab0]
+2026-12-27T17:36:40.2611196Z     0xfffffff00acd8614: cmp x9, x11
+2026-12-27T17:36:40.2611305Z     0xfffffff00acd8618: b.ne #0xfffffff00acd8638
+2026-12-27T17:36:40.2611404Z     0xfffffff00acd861c: mov w11, #0x3fff
+2026-12-27T17:36:40.2611493Z     0xfffffff00acd8620: adds x11, x9, x11
+2026-12-27T17:36:40.2611601Z     0xfffffff00acd8624: b.hs #0xfffffff00acd87ec
+2026-12-27T17:36:40.2611723Z     0xfffffff00acd8628: and x9, x9, #0xffffffffffffc000
+2026-12-27T17:36:40.2611863Z     0xfffffff00acd862c: and x11, x11, #0xffffffffffffc000
+2026-12-27T17:36:40.2611960Z     0xfffffff00acd8630: str x9, [x10, #0xab0]
+2026-12-27T17:36:40.2612054Z     0xfffffff00acd8634: mov x9, x11
+2026-12-27T17:36:40.2612150Z     0xfffffff00acd8638: add x10, x0, #7
+2026-12-27T17:36:40.2612281Z     0xfffffff00acd863c: and x12, x10, #0xfffffffffffffff8
+2026-12-27T17:36:40.2612376Z     0xfffffff00acd8640: sub x10, x1, #1
+2026-12-27T17:36:40.2612462Z     0xfffffff00acd8644: mov w11, #7
+2026-12-27T17:36:40.2612558Z     0xfffffff00acd8648: cmp x1, #0
+2026-12-27T17:36:40.2612660Z     0xfffffff00acd864c: csel x10, x11, x10, eq
+2026-12-27T17:36:40.2612757Z     0xfffffff00acd8650: add x9, x9, x10
+2026-12-27T17:36:40.2612853Z     0xfffffff00acd8654: bic x10, x9, x10
+2026-12-27T17:36:40.2612943Z     0xfffffff00acd8658: add x9, x10, x12
+2026-12-27T17:36:40.2613044Z     0xfffffff00acd865c: str x9, [x8, #0xcd8]
+2026-12-27T17:36:40.2613132Z     0xfffffff00acd8660: mov w8, #0x3fff
+2026-12-27T17:36:40.2613230Z     0xfffffff00acd8664: adds x8, x10, x8
+2026-12-27T17:36:40.2613334Z     0xfffffff00acd8668: b.hs #0xfffffff00acd87c4
+2026-12-27T17:36:40.2613447Z     0xfffffff00acd866c: stp x12, x10, [sp, #0x20]
+2026-12-27T17:36:40.2613557Z     0xfffffff00acd8670: adds x23, x10, x12
+2026-12-27T17:36:40.2613665Z     0xfffffff00acd8674: b.hs #0xfffffff00acd87c8
+2026-12-27T17:36:40.2613800Z     0xfffffff00acd8678: and x20, x8, #0xffffffffffffc000
+2026-12-27T17:36:40.2613890Z     0xfffffff00acd867c: cmp x20, x23
+2026-12-27T17:36:40.2613998Z     0xfffffff00acd8680: b.hs #0xfffffff00acd8738
+2026-12-27T17:36:40.2614114Z     0xfffffff00acd8684: adrp x24, #0xfffffff00b823000
+2026-12-27T17:36:40.2614341Z     0xfffffff00acd8688: adrp x25, #0xfffffff007dec000
+2026-12-27T17:36:40.2614463Z     0xfffffff00acd868c: adrp x27, #0xfffffff00b823000
+2026-12-27T17:36:40.2614555Z     0xfffffff00acd8690: mov w28, #0x23
