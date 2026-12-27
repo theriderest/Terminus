@@ -1,0 +1,35 @@
+name: Find iPhone17,3 24A446 RemoteCall Offsets
+
+on:
+  workflow_dispatch:
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ipsw tool
+        run: |
+          curl -sL https://github.com | tar -xz
+          sudo mv ipsw /usr/local/bin/
+
+      - name: Extract kernelcache from remote IPSW
+        run: |
+          URL="https://cdn-apple.com"
+          ipsw extract --kernel --remote "$URL"
+          KC=$(find . -name "kernelcache*" | head -n 1)
+          echo "Kernelcache: $KC"
+          ipsw kernel symbolicate "$KC" || true
+
+      - name: Disassemble RemoteCall sites
+        run: |
+          KC=$(find . -name "kernelcache*" | head -n 1)
+          echo "=== proc_iterate (allproc) ==="
+          ipsw kernel dec "$KC" --symbol _proc_iterate --count 50 || true
+          echo "=== proc_find (pid_hash_descriptor) ==="
+          ipsw kernel dec "$KC" --symbol _proc_find --count 50 || true
+          echo "=== convert_port_to_task (platform_task_policy) ==="
+          ipsw kernel dec "$KC" --symbol _convert_port_to_task --count 40 || true
+          echo "=== shared_region_update_task ==="
+          ipsw kernel dec "$KC" --symbol _shared_region_update_task --count 40 || true
+          echo "=== get_thread_ro ==="
+          ipsw kernel dec "$KC" --symbol _get_thread_ro --count 25 || true
