@@ -84,7 +84,7 @@ jobs:
               print("No matching symbols (kernel is stripped).")
           EOF
 
-      - name: Scan for RemoteCall globals (rare-target filter)
+      - name: Scan and confirm function shapes
         run: |
           python3 - << 'PYEOF'
           import struct, mmap
@@ -92,7 +92,6 @@ jobs:
           from capstone import *
 
           PATH = "/tmp/kernel.macho"
-          # Expanded: include __DATA_CONST (early globals) and __DATA (late globals)
           DATA_START, DATA_END = 0xfffffff007dd0000, 0xfffffff00b9a0000
 
           def parse_segments(mm):
@@ -163,7 +162,37 @@ jobs:
 
           rare = [(fs, a, t, n) for fs, a, t, n in hits if target_counts[t] <= 3]
           rare.sort(key=lambda x: x[2])
-          print(f"Rare hits (target loaded <= 3 times): {len(rare)}")
-          for fs, a, t, n in rare[:300]:
-              print(f"  func 0x{fs:x} +{n:2d}: 0x{a:x} -> 0x{t:x}")
+          print(f"Rare hits: {len(rare)}")
+
+          # --- Focus regions ---
+          # 1) proc_iterate / proc_find area: funcs in 0xfffffff00b1xxxxx - 0xfffffff00b2xxxxx
+          # 2) convert_port_to_task area: funcs in 0xfffffff00ac0xxxx - 0xfffffff00ac6xxxx
+          targets_to_inspect = set()
+          for fs, a, t, n in rare:
+              if (0xfffffff00b100000 <= fs <= 0xfffffff00b2fffff) or \
+                 (0xfffffff00ac00000 <= fs <= 0xfffffff00ac6fffff):
+                  targets_to_inspect.add(fs)
+
+          print(f"Functions to inspect: {len(targets_to_inspect)}")
+
+          # Disassemble each candidate function (first 40 instructions) and print
+          def disasm_func(start_addr, max_insns=40):
+              # Find the start address in blob
+              off = start_addr - vmaddr
+              if off < 0 or off >= len(blob):
+                  return []
+              sub = blob[off:off + 4 * max_insns * 2]  # ~80 instrs worth
+              out = []
+              for i, (a, sz, mn, o) in enumerate(md.disasm_lite(sub, start_addr)):
+                  if i >= max_insns:
+                      break
+                  out.append(f"    0x{a:x}: {mn} {o}")
+                  if mn == "ret":
+                      break
+              return out
+
+          for fs in sorted(targets_to_inspect)[:60]:
+              print(f"=== func 0x{fs:x} ===")
+              for line in disasm_func(fs):
+                  print(line)
           PYEOF
