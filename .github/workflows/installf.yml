@@ -1,0 +1,19 @@
+      - name: Install Ghidra
+        run: |
+          curl -L -o /tmp/ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.2.1_build/ghidra_11.2.1_PUBLIC_20241105.zip
+          unzip -q /tmp/ghidra.zip -d /opt
+
+      - name: Run Ghidra headless derivation
+        run: |
+          /opt/ghidra_11.2.1_PUBLIC/support/analyzeHeadless /tmp/proj Terminus \
+            -import /tmp/kernel.macho \
+            -postScript DeriveOffsets.py \
+            -scriptPath .github/ghidra_scripts \
+            -deleteProject
+
+      - name: Upload offsets
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offsets-24a446
+          path: offsets_24a446.h
