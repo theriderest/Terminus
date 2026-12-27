@@ -56,6 +56,7 @@ jobs:
 
       - name: Run Ghidra headless derivation
         run: |
+          mkdir -p /tmp/proj
           /opt/ghidra_11.2.1_PUBLIC/support/analyzeHeadless /tmp/proj Terminus \
             -import /tmp/kernel.macho \
             -postScript DeriveOffsets.py \
