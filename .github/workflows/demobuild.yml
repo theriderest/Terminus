@@ -7,8 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
-    timeout-minutes: 20
+    runs-on: macos-15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -17,30 +17,32 @@ jobs:
           submodules: recursive
 
       - name: Select newest Xcode
-        id: pickxcode
         run: |
-          set -e
           NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
           echo "Selecting: $NEWEST"
           sudo xcode-select -s "$NEWEST"
           xcodebuild -version
-          if xcodebuild -showsdks | grep -qi "iphoneos27"; then
-            echo "has_ios27=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_ios27=false" >> "$GITHUB_OUTPUT"
-          fi
+          xcodebuild -showsdks | grep -i iphoneos || true
 
-      - name: Build Demo (arm64e)
+      - name: Fetch iPhoneOS 27.0 SDK
+        id: sdk
+        run: |
+          git clone --depth 1 https://github.com/xybp888/iOS-SDKs /tmp/ios-sdks
+          SDK=$(find /tmp/ios-sdks -maxdepth 3 -type d -name "iPhoneOS27.0.sdk" | head -n 1)
+          if [ -z "$SDK" ]; then
+            echo "iPhoneOS27.0.sdk not found; listing:"
+            find /tmp/ios-sdks -maxdepth 3 -type d | head -50
+            exit 1
+          fi
+          echo "SDK=$SDK"
+          echo "sdk_path=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Build Demo (arm64e) against iOS 27 SDK
         working-directory: demo
         run: |
           set -euo pipefail
           PROJ=$(ls -d *.xcodeproj | head -n 1)
-
-          EXTRA_ARGS=()
-          if [ "${{ steps.pickxcode.outputs.has_ios27 }}" != "true" ]; then
-            EXTRA_ARGS+=("IPHONEOS_DEPLOYMENT_TARGET=18.5")
-          fi
-
+          SDK="${{ steps.sdk.outputs.sdk_path }}"
           xcodebuild \
             -project "$PROJ" \
             -scheme Demo \
@@ -49,28 +51,22 @@ jobs:
             -derivedDataPath ../build \
             ARCHS=arm64e \
             ONLY_ACTIVE_ARCH=NO \
-            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
+            SDKROOT="$SDK" \
+            IPHONEOS_DEPLOYMENT_TARGET=27.0 \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            build | tee ../build.log
+            build 2>&1 | tee ../build.log
 
-      - name: Package IPA (with all HWX carriers)
+      - name: Package IPA (with HWX carriers)
         run: |
           set -e
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "Demo.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "No Demo.app found, failing."
-            exit 1
-          fi
-
-          # Automatically copy all .hwx files from the repo into Demo.app
+          if [ -z "$APP_PATH" ]; then echo "No Demo.app"; exit 1; fi
           find . -name "*.hwx" -exec cp -f {} "$APP_PATH/" \;
-          echo "=== Bundled files inside Demo.app ==="
           ls -la "$APP_PATH"
-
           rm -rf Payload Terminus-Demo-iPhone16-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
@@ -83,3 +79,10 @@ jobs:
           name: Terminus-Demo-iPhone16-ipa
           path: Terminus-Demo-iPhone16-unsigned.ipa
           if-no-files-found: error
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
