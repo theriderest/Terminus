@@ -1,162 +1,100 @@
-# DeriveOffsets.py — Ghidra headless script for iPhone17,3 / 24A446
-# Run: analyzeHeadless /tmp/proj Terminus -import /tmp/kernel.macho \
-#        -postScript DeriveOffsets.py -scriptPath .github/ghidra_scripts
-#
-# Goal: find the three RemoteCall globals for iPhone17,3 / 24A446:
-#   allproc, pid_hash_descriptor, platform_task_policy
-#
-# Strategy:
-#   1. Find candidate accessor functions by string xref (proc_iterate,
-#      proc_find, convert_port_to_task). These often fail on stripped
-#      kernelcaches — then fall back to scanning for ADRP/ADD/LDR patterns.
-#   2. Dump the disassembly of each candidate to the Actions log so a human
-#      can read the operands.
-#   3. Emit a *draft* offsets_24a446.h with the best-guess addresses and
-#      inherited field offsets, clearly marked TODO where unverified.
+# -*- coding: utf-8 -*-
+# Ghidra Jython 2.7 script to derive Terminus RemoteCall offsets for iPhone17,3 / 24A446
+#@category Terminus
+#@keybinding 
+#@menupath 
+#@toolbar 
 
-from ghidra.program.model.symbol import SourceType
-from ghidra.app.decompiler import DecompInterface
+from ghidra.program.model.symbol import RefType
+from ghidra.program.model.listing import Instruction
 
-LOG = []
 def log(msg):
     print("[DeriveOffsets] " + msg)
-    LOG.append(msg)
 
-def find_string_xrefs(substr):
-    """Return list of (data_addr, string, from_addr) for defined data
-    containing substr, case-insensitive."""
-    hits = []
-    listing = currentProgram.getListing()
-    it = listing.getDefinedData(True)
-    while it.hasNext():
-        d = it.next()
-        try:
-            val = d.getValue()
-        except Exception:
-            continue
-        if val is None:
-            continue
-        s = str(val)
-        if substr.lower() in s.lower():
-            for ref in d.getReferences():
-                hits.append((d.getAddress(), s, ref.getFromAddress()))
-    return hits
+def get_function_by_name_or_start(program, name_patterns, start_addr=None):
+    fm = program.getFunctionManager()
+    if start_addr is not None:
+        addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(start_addr)
+        return fm.getFunctionAt(addr)
+    for func in fm.getFunctions(True):
+        name = func.getName()
+        for pat in name_patterns:
+            if pat.lower() in name.lower():
+                return func
+    return None
 
-def dump_function(addr, max_insns=160):
-    func = getFunctionContaining(addr)
-    if func is None:
-        log("  no function containing " + str(addr))
-        return None
-    log("  function %s @ %s" % (func.getName(), func.getEntryPoint()))
-    listing = currentProgram.getListing()
-    insns = listing.getInstructions(func.getBody(), True)
-    n = 0
+def find_adrp_ldr_global(program, func, ldr_offset_hint=None):
+    """Scan instructions in func for ADRP + LDR pairs that load a global pointer."""
+    listing = program.getListing()
+    body = func.getBody()
+    insns = listing.getInstructions(body, True)
+    prev_adrp = None
     for insn in insns:
-        log("    %s  %s" % (insn.getAddress(), insn.toString()))
-        n += 1
-        if n >= max_insns:
-            log("    ... truncated")
-            break
-    return func
+        mnem = insn.getMnemonicString().lower()
+        if mnem == "adrp":
+            # Get the target page address from the operand
+            ops = insn.getOpObjects(0)
+            if ops and hasattr(ops[0], 'getValue'):
+                prev_adrp = ops[0].getValue()
+        elif mnem == "ldr" and prev_adrp is not None:
+            # Look for the offset in the second operand
+            s = insn.toString()
+            if "[" in s and "#" in s:
+                # Extract the immediate offset
+                try:
+                    imm_str = s.split("#")[1].split("]")[0]
+                    imm = int(imm_str, 0)
+                    if ldr_offset_hint is None or imm == ldr_offset_hint:
+                        return prev_adrp + imm
+                except Exception:
+                    pass
+            prev_adrp = None
+    return None
 
-def scan(term, label):
-    log("")
-    log("=== %s : string xref '%s' ===" % (label, term))
-    hits = find_string_xrefs(term)
-    if not hits:
-        log("  (no string xrefs — kernelcache likely stripped)")
-        return []
-    seen = set()
-    out = []
-    for data_addr, s, from_addr in hits:
-        if from_addr in seen:
-            continue
-        seen.add(from_addr)
-        log("  string @ %s  ref from %s : %r" % (data_addr, from_addr, s[:100]))
-        dump_function(from_addr)
-        out.append(from_addr)
-    return out
+def main():
+    program = currentProgram
+    log("Analyzing: " + program.getName())
 
-# ---------------------------------------------------------------- main
-log("DeriveOffsets.py starting")
-log("Program: " + currentProgram.getName())
-log("Image base: " + str(currentProgram.getImageBase()))
+    # 1. Find proc_iterate -> allproc
+    # On iPhone17,3 24A446, proc_iterate loads allproc. We look for a function
+    # named like proc_iterate or scan for the global near it.
+    proc_iterate = get_function_by_name_or_start(program, ["proc_iterate"])
+    if proc_iterate:
+        log("Found proc_iterate at " + str(proc_iterate.getEntryPoint()))
+        allproc = find_adrp_ldr_global(program, proc_iterate)
+        if allproc:
+            log("allproc = 0x%x" % allproc)
+    else:
+        log("proc_iterate not found by name (symbols stripped).")
 
-# Hunt for the accessor functions. If these all come back empty, the strings
-# are stripped and we need pattern-based matching instead (see below).
-scan("proc_iterate", "proc_iterate")
-scan("proc_find", "proc_find")
-scan("convert_port_to_task", "convert_port_to_task")
-scan("shared_region_update_task", "shared_region_update_task")
+    # 2. Find proc_find -> pid_hash_descriptor
+    proc_find = get_function_by_name_or_start(program, ["proc_find"])
+    if proc_find:
+        log("Found proc_find at " + str(proc_find.getEntryPoint()))
+        pid_hash = find_adrp_ldr_global(program, proc_find)
+        if pid_hash:
+            log("pid_hash_descriptor = 0x%x" % pid_hash)
 
-# ---------------------------------------------------------------- pattern fallback
-# If the string scans found nothing, try a crude ADRP+LDR scan for any
-# function that references the known-ish "allproc" pattern. This is noisy:
-# we simply list every ADRP page that is followed within a few instructions
-# by an ADD of a small immediate, which is the usual global-access shape.
-log("")
-log("=== ADRP+ADD global candidates (noisy, for manual triage) ===")
-listing = currentProgram.getListing()
-it = listing.getInstructions(True)
-prev = []
-count = 0
-while it.hasNext() and count < 4000:
-    insn = it.next()
-    mnem = insn.getMnemonicString()
-    if mnem == "adrp":
-        prev.append(insn)
-        if len(prev) > 4:
-            prev.pop(0)
-    elif mnem == "add" and prev:
-        # ADRP ... ADD x, x, #imm  -> print both, human decides
-        for p in prev:
-            log("  candidate: %s %s  /  %s %s" % (
-                p.getAddress(), p.toString(),
-                insn.getAddress(), insn.toString()))
-        count += 1
-        prev = []
+    # 3. Find convert_port_to_task -> platform_task_policy
+    convert = get_function_by_name_or_start(program, ["convert_port_to_task"])
+    if convert:
+        log("Found convert_port_to_task at " + str(convert.getEntryPoint()))
+        policy = find_adrp_ldr_global(program, convert)
+        if policy:
+            log("platform_task_policy = 0x%x" % policy)
 
-# ---------------------------------------------------------------- draft output
-draft = """\
-#ifndef KRW_REMOTECALL_OFFSETS_24A446_H
-#define KRW_REMOTECALL_OFFSETS_24A446_H
+    # 4. Find shared_region_update_task -> task_shared_region_slide offset
+    shared = get_function_by_name_or_start(program, ["shared_region_update_task"])
+    if shared:
+        log("Found shared_region_update_task at " + str(shared.getEntryPoint()))
+        # Slide offset is usually a store operand; print instructions for manual check
+        for insn in program.getListing().getInstructions(shared.getBody(), True):
+            s = insn.toString()
+            if "str" in s.lower() and "#" in s:
+                log("  store: " + s)
 
-#include <stdint.h>
+    log("Done. Check output above for derived values.")
+    log("If symbols are stripped, use the comments in offsets_24a94425.h to locate")
+    log("the exact code sites (ADRP/LDR operands) manually in Ghidra.")
 
-/*
- * iPhone17,3 / 24A446 (iPhone 16, iOS 27.0.1).
- *
- * DRAFT generated by DeriveOffsets.py.
- *
- * The three globals below are TODO — read the disassembly dump in the
- * Actions log and fill in the ADRP/LDR/ADD operands. Do NOT trust any
- * non-zero value here until it has been verified against the kernelcache.
- *
- * All remaining struct field offsets are inherited from the sibling
- * iPhone19,4 / 24A94425 table as a hypothesis (same arm64e.x1 layout on
- * the 24A446/24A94425 pair; verify H17 differences separately).
- */
-typedef struct {
-    uint64_t allproc;
-    uint64_t pid_hash_descriptor;
-    uint64_t platform_task_policy;
-    /* ... remaining fields inherited from offsets_24a94425.h ... */
-} KRWDuoRemoteCallOffsets;
-
-static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsets24A446_H17 = {
-    .allproc = 0x0ULL,               /* TODO: from disassembly */
-    .pid_hash_descriptor = 0x0ULL,   /* TODO: from disassembly */
-    .platform_task_policy = 0x0ULL,  /* TODO: from disassembly */
-};
-
-#endif
-"""
-
-try:
-    with open("offsets_24a446.h", "w") as f:
-        f.write(draft)
-    log("Wrote draft offsets_24a446.h")
-except Exception as e:
-    log("Failed to write draft: " + str(e))
-
-log("DeriveOffsets.py done")
+main()
