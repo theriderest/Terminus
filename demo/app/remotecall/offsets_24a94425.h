@@ -203,11 +203,16 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsets24A94425 = {
  * globals move; the platform policy pointer remains at the same address.
  * Keep this as a separate exact target so neither tuple can silently accept a
  * future build.
+ *
+ * iPhone17,3 / 24A446 (iPhone 16) is a separate target below: the three
+ * globals must be derived from kernelcache.release.iphone17; the remaining
+ * field offsets are inherited from the iPhone19,4 table as a hypothesis.
  */
 typedef enum {
     KRWDuoRemoteCallTargetUnsupported = 0,
     KRWDuoRemoteCallTarget24A94425,
     KRWDuoRemoteCallTarget24A446,
+    KRWDuoRemoteCallTargetH17Phone24A446,
 } KRWDuoRemoteCallTarget;
 
 static inline int KRWDuoSystemValueEquals(const char *name,
@@ -234,6 +239,9 @@ static inline KRWDuoRemoteCallTarget KRWDuoRemoteCallCurrentTarget(void)
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone19,2") &&
                    KRWDuoSystemValueEquals("kern.osversion", "24A446")) {
             target = KRWDuoRemoteCallTarget24A446;
+        } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone17,3") &&
+                   KRWDuoSystemValueEquals("kern.osversion", "24A446")) {
+            target = KRWDuoRemoteCallTargetH17Phone24A446;
         } else {
             target = KRWDuoRemoteCallTargetUnsupported;
         }
@@ -256,6 +264,18 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
             offsets.allproc = UINT64_C(0xfffffe000b7c8840);
             offsets.pid_hash_descriptor = UINT64_C(0xfffffe000b87f948);
             offsets.platform_task_policy = UINT64_C(0xfffffe0007ee4d88);
+        });
+        return &offsets;
+    }
+    if (target == KRWDuoRemoteCallTargetH17Phone24A446) {
+        static dispatch_once_t once;
+        static KRWDuoRemoteCallOffsets offsets;
+        dispatch_once(&once, ^{
+            offsets = kKRWDuoRemoteCallOffsets24A94425;
+            /* TODO: derive from kernelcache.release.iphone17 (iPhone17,3 / 24A446) */
+            offsets.allproc = UINT64_C(0x0);
+            offsets.pid_hash_descriptor = UINT64_C(0x0);
+            offsets.platform_task_policy = UINT64_C(0x0);
         });
         return &offsets;
     }
