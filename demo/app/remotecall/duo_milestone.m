@@ -656,6 +656,31 @@ static uint32_t RCPIDHash(uint32_t pid) {
     return pid;
 }
 
+static BOOL RCResolveProcByPIDAllproc(pid_t wanted, uint64_t slide,
+                                      uint64_t *procOut, NSError **error) {
+    const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
+    uint64_t raw = 0;
+    if (!RCRead64(o->allproc + slide, &raw, error, @"allproc.lh_first"))
+        return NO;
+    uint64_t proc = RCPointerForAccess(raw);
+    for (unsigned i = 0; i < 4096 && RCIsKernelPointer(proc); ++i) {
+        uint32_t pid = 0;
+        if (!RCRead32(proc + o->proc_pid, &pid, error, @"proc.p_pid"))
+            return NO;
+        if (pid == (uint32_t)wanted) { *procOut = proc; return YES; }
+        uint64_t nextRaw = 0;
+        if (!RCRead64(proc + o->proc_list_next, &nextRaw, error,
+                      @"proc.p_list.le_next")) return NO;
+        if (!nextRaw) break;
+        uint64_t next = RCPointerForAccess(nextRaw);
+        if (next == proc) break;
+        proc = next;
+    }
+    if (error) *error = RCError(24, [NSString stringWithFormat:
+        @"PID %d was absent from allproc", wanted]);
+    return NO;
+}
+
 static BOOL RCResolveProcByPID(pid_t wanted, uint64_t slide,
                                uint64_t *procOut, NSError **error) {
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
@@ -673,13 +698,11 @@ static BOOL RCResolveProcByPID(pid_t wanted, uint64_t slide,
 
     unsigned shift = (unsigned)((descriptor >> 48) & 0x3f);
     if (shift < 32 || shift > 63) {
-        if (error) *error = RCError(21, @"invalid PID hash shift");
-        return NO;
+        return RCResolveProcByPIDAllproc(wanted, slide, procOut, error);
     }
     uint64_t mask = UINT64_MAX >> shift;
     if (mask < 7 || mask > UINT32_MAX || (mask & (mask + 1)) != 0) {
-        if (error) *error = RCError(22, @"invalid PID hash mask");
-        return NO;
+        return RCResolveProcByPIDAllproc(wanted, slide, procOut, error);
     }
     uint64_t table = descriptor | UINT64_C(0x00ff000000000000);
     uint64_t index = RCPIDHash((uint32_t)wanted) & (uint32_t)mask;

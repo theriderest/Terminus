@@ -273,7 +273,7 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
         dispatch_once(&once, ^{
             offsets = kKRWDuoRemoteCallOffsets24A94425;
             /* iPhone17,3 / 24A446 — derived from kernelcache.release.iphone17 */
-            offsets.allproc = UINT64_C(0xfffffff00b78ad30);
+            offsets.allproc = UINT64_C(0xfffffff00b790280);
             offsets.pid_hash_descriptor = UINT64_C(0xfffffff00b786588);
             offsets.platform_task_policy = UINT64_C(0xfffffff007de5ff8);
         });
